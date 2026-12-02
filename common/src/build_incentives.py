@@ -1,43 +1,53 @@
-"""Monthly incentive features for one country, built from a hand-curated events table.
+"""Monthly incentive features for one country, built from a hand-curated table of regimes.
 
 Shared by all countries. Usage (from the repository root):
     .venv/bin/python common/src/build_incentives.py --country DE
     .venv/bin/python common/src/build_incentives.py --country IT
+    .venv/bin/python common/src/build_incentives.py --country DE --end 2026-12-01
 
-Input: <CC>/raw_data/incentives/incentive_events_<CC>.csv (CC = DE, IT, ...).
-An empty table with the required columns is in
-common/templates/incentive_events_TEMPLATE.csv. It has one row per
-"regime" (a period with constant rules), with the official sources. Each row
-keeps three kinds of dates, so the announcement-to-activation lag stays traceable:
-  announced_date        : first official announcement
-  active_from/active_to : registration dates the regime applies to (inclusive).
-                          This is when the incentive is ACTUALLY active for buyers,
-                          retroactivity included.
-  application_open_date : when buyers could actually apply
-change_type is one of: new, increase, cut, end (see common/SCHEMA.md).
+INPUT
+    <CC>/raw_data/incentives/incentive_events_<CC>.csv   (CC = DE, IT, ...)
+    The empty template is common/templates/incentive_events_TEMPLATE.csv.
+    One row per REGIME: a period in which the rules of the incentive stay the
+    same. The rows follow each other in time and must not overlap. The change
+    of rules (raised, cut, stopped, ...) is the boundary between two rows.
+    Dates of each row:
+        announced_date         first official announcement of this regime
+        active_from, active_to registration dates the regime applies to (both
+                               inclusive). active_to empty = still in force.
+        application_open_date  when buyers could actually apply (later than
+                               active_from = retroactive incentive)
+    Amounts per car: <type>_public_max_eur, type = bev, phev, hev. Only the
+    maximum PUBLIC grant: any mandatory manufacturer discount is written in
+    the notes, not used as a feature.
+    change_type, eligible_buyers, notes and sources are documentation only.
 
-Outputs (<CC>/interim/, prefix = germany / italy / ...):
+DESIGN CHOICE (decided with the project partner)
+    The features follow mechanical rules based only on official dates and
+    amounts. Nothing is built on the effect we expect (e.g. "buyers wait" or
+    "buyers buy earlier"): the model has to estimate it from the data.
+    For this reason change_type is NOT used to build the features.
 
-1. <prefix>_incentive_amount.(csv|parquet)
-   incentive_amount_eur       max PUBLIC grant for a standard BEV (PDF definition)
-   incentive_total_eur        same, including the manufacturer share (what buyers saw)
-   incentive_amount_phev_eur  max public grant for a PHEV
-   incentive_regime           regime active for most days of the month
-   Monthly values are day-weighted means over the month's days: e.g. Dec 2023
-   = 4500 EUR * 17/31, because the bonus stopped on 18 Dec.
+OUTPUTS (<CC>/interim/, prefix = germany, italy, ...)
+1. <prefix>_incentive_amount.(parquet|csv)
+       incentive_amount_bev_eur    max public grant for a BEV
+                                   (called incentive_amount_eur in the PDF)
+       incentive_amount_phev_eur   max public grant for a PHEV
+       incentive_amount_hev_eur    max public grant for a HEV (0 if not eligible)
+       incentive_regime            id of the regime (label, not a feature)
+   Each month takes the regime in force for most of its days and its full
+   amounts (0 if no regime): there are no partial values. Example: in Dec 2023
+   the bonus was open for 17 days of 31, so the month gets the full 4500 EUR.
 
-2. <prefix>_incentive_dummy.(csv|parquet)
-   incentive_announced_dummy            1 while a NEW/HIGHER incentive is announced
-                                        but not yet active (expected: buyers wait)
-   incentive_cut_announced_dummy        1 while a CUT/END is announced but not yet
-                                        effective (expected: buyers pull forward)
-   incentive_application_pending_dummy  1 while cars already qualify but the
-                                        application process isn't open yet
-                                        (buyers face uncertainty)
-   A month is 1 when the window covers at least half of its days.
+2. <prefix>_incentive_dummy.(parquet|csv)
+       incentive_announced_dummy   1 while a change of rules (of any kind) is
+                                   officially announced but does not apply yet,
+                                   i.e. from announced_date to active_from.
+   A month is 1 when this window covers at least half of its days.
 
-3. <prefix>_incentive_lags.csv: one row per regime with the lags in days
-   (announcement -> activation, announcement -> application opening).
+3. <prefix>_incentive_lags.csv (reference only, not a feature table)
+   One row per regime with the days from the announcement to the activation
+   and to the opening of the applications, and whether it was retroactive.
 """
 import argparse
 from pathlib import Path
@@ -45,148 +55,162 @@ from pathlib import Path
 import pandas as pd
 
 # ------------------------------------------------------------------------------
-# CONFIGURATION AND PATHS
+# CONFIGURATION
 # ------------------------------------------------------------------------------
-START_DATE = "2019-01-01"
-END_DATE = "2026-11-01"   # default last month (same window as the other tables)
-DUMMY_MIN_SHARE = 0.5     # share of a month's days a window must cover for the dummy to be 1
+START_DATE = "2019-01-01"   # first month (same window as the other tables)
+END_DATE = "2026-11-01"     # default last month; can be changed with --end
+MIN_DAYS_SHARE = 0.5        # share of a month's days needed to count the month
+                            # (for the regime of the month and for the dummy)
 
 REPO_DIR = Path(__file__).resolve().parent.parent.parent  # repository root
-# Country code -> prefix of the output file names (as in the other interim tables).
+
+# Country code -> prefix of the output files (as in the other interim tables).
 FILE_PREFIX = {"DE": "germany", "IT": "italy", "FR": "france", "ES": "spain"}
 
-# Set in main() from the command line (--country); used by the functions below.
-EVENTS_FILE: Path
-INTERIM_DIR: Path
-
 DATE_COLS = ["announced_date", "active_from", "active_to", "application_open_date"]
-# Column in the events table -> column name in the monthly output.
+
+# Amount column in the regimes table -> column name in the monthly output.
 AMOUNT_COLS = {
-    "bev_public_max_eur": "incentive_amount_eur",
-    "bev_total_max_eur": "incentive_total_eur",
+    "bev_public_max_eur": "incentive_amount_bev_eur",
     "phev_public_max_eur": "incentive_amount_phev_eur",
+    "hev_public_max_eur": "incentive_amount_hev_eur",
 }
 
+NO_REGIME = "none"  # label of the days not covered by any regime
 
-def load_events() -> pd.DataFrame:
-    """Read the events table, close open-ended regimes and check they don't overlap."""
-    ev = pd.read_csv(EVENTS_FILE, parse_dates=DATE_COLS)
 
-    # A regime still in force (empty active_to) runs to the end of the study window.
-    open_ended = ev["active_to"].isna()
-    ev.loc[open_ended, "active_to"] = pd.Timestamp(END_DATE) + pd.offsets.MonthEnd(0)
+# ------------------------------------------------------------------------------
+# READING THE REGIMES TABLE
+# ------------------------------------------------------------------------------
+def load_regimes(path: Path, end_date: str) -> pd.DataFrame:
+    """Read the regimes table, close the regime still in force and check overlaps."""
+    reg = pd.read_csv(path, parse_dates=DATE_COLS)
 
-    # Regimes must not overlap, otherwise a day would have two amounts.
-    # After sorting, each regime must start after the previous one ends.
-    ev = ev.sort_values("active_from").reset_index(drop=True)
-    overlap = ev["active_from"].iloc[1:].to_numpy() <= ev["active_to"].iloc[:-1].to_numpy()
+    # A regime still in force (empty active_to) lasts until the end of the
+    # study window, i.e. the last day of the last month.
+    last_day = pd.Timestamp(end_date) + pd.offsets.MonthEnd(0)
+    reg["active_to"] = reg["active_to"].fillna(last_day)
+
+    # Two regimes active on the same day would give two different amounts.
+    # After sorting by start date, each regime must start after the previous
+    # one has ended.
+    reg = reg.sort_values("active_from").reset_index(drop=True)
+    overlap = reg["active_from"].iloc[1:].to_numpy() <= reg["active_to"].iloc[:-1].to_numpy()
     if overlap.any():
-        raise ValueError(f"Overlapping regimes in {EVENTS_FILE.name}:\n{ev.loc[1:][overlap]}")
-    return ev
+        raise ValueError(f"Overlapping regimes in {path.name}:\n{reg.loc[1:][overlap]}")
+    return reg
 
 
-def daily_amounts(ev: pd.DataFrame, days: pd.DatetimeIndex) -> pd.DataFrame:
-    """One row per calendar day with the amounts of the regime active on that day (0 if none)."""
-    daily = pd.DataFrame(index=days, columns=list(AMOUNT_COLS) + ["regime_id"])
-    daily[list(AMOUNT_COLS)] = 0.0
-    daily["regime_id"] = "none"
-    for _, r in ev.iterrows():
-        mask = (days >= r["active_from"]) & (days <= r["active_to"])
-        for col in AMOUNT_COLS:
-            daily.loc[mask, col] = float(r[col])
-        daily.loc[mask, "regime_id"] = r["regime_id"]
-    return daily
+# ------------------------------------------------------------------------------
+# DAILY HELPERS
+# Everything is computed day by day first and then summarised per month,
+# because regimes and announcements often start in the middle of a month.
+# ------------------------------------------------------------------------------
+def regime_per_day(reg: pd.DataFrame, days: pd.DatetimeIndex) -> pd.Series:
+    """For each day, the id of the regime in force (NO_REGIME if none)."""
+    out = pd.Series(NO_REGIME, index=days)
+    for _, r in reg.iterrows():
+        out[(days >= r["active_from"]) & (days <= r["active_to"])] = r["regime_id"]
+    return out
 
 
-def window_flags(days: pd.DatetimeIndex, windows: list[tuple]) -> pd.Series:
-    """1 on each day inside any [start, end) window, 0 elsewhere.
+def flag_per_day(days: pd.DatetimeIndex, windows: list[tuple]) -> pd.Series:
+    """1 on each day inside at least one [start, end) window, 0 elsewhere.
 
-    Windows with a missing date or with end <= start (e.g. retroactive
-    incentives, active the day after the announcement) are ignored.
+    Windows with a missing date, or ending on or before their start, are
+    skipped: e.g. a retroactive regime that applies from the announcement day.
     """
-    flag = pd.Series(0, index=days)
+    out = pd.Series(0, index=days)
     for start, end in windows:
         if pd.notna(start) and pd.notna(end) and end > start:
-            flag[(days >= start) & (days < end)] = 1
-    return flag
+            out[(days >= start) & (days < end)] = 1
+    return out
 
 
-def build():
-    ev = load_events()
+# ------------------------------------------------------------------------------
+# MONTHLY TABLES
+# ------------------------------------------------------------------------------
+def monthly_amounts(reg: pd.DataFrame, days: pd.DatetimeIndex, month: pd.DatetimeIndex) -> pd.DataFrame:
+    """Full amounts of the regime in force for most days of each month."""
+    # Most frequent regime id among the days of the month. With
+    # MIN_DAYS_SHARE = 0.5 this is the regime covering at least half the month.
+    regime = regime_per_day(reg, days).groupby(month).agg(lambda s: s.value_counts().idxmax())
 
-    # Work day by day, then average per month: this handles regimes that
-    # start or stop in the middle of a month.
-    days = pd.date_range(START_DATE, pd.Timestamp(END_DATE) + pd.offsets.MonthEnd(0), freq="D")
-    month = days.to_period("M").to_timestamp()  # the month (1st day) each day belongs to
+    # Amounts of each regime, plus a row of zeros for the months without one.
+    per_regime = reg.set_index("regime_id")[list(AMOUNT_COLS)].astype(float)
+    per_regime.loc[NO_REGIME] = 0.0
 
-    # --- amounts --------------------------------------------------------------
-    daily = daily_amounts(ev, days)
-    # Day-weighted mean: the average of the daily amounts over the month.
-    amounts = daily[list(AMOUNT_COLS)].astype(float).groupby(month).mean().round(0)
-    amounts = amounts.rename(columns=AMOUNT_COLS).astype("int64")
-    # Label each month with the regime that was active for most of its days.
-    amounts["incentive_regime"] = daily["regime_id"].groupby(month).agg(lambda s: s.value_counts().idxmax())
-    amounts = amounts.rename_axis("date").reset_index()
+    # Look up the amounts of each month's regime.
+    out = per_regime.loc[regime.to_numpy()].set_axis(regime.index)
+    out = out.rename(columns=AMOUNT_COLS).astype("int64")
+    out["incentive_regime"] = regime
+    return out.rename_axis("date").reset_index()
 
-    # --- dummies --------------------------------------------------------------
-    # Split regimes by direction: new/higher incentives make buyers WAIT,
-    # cuts/ends make them BUY EARLIER, so they get separate dummies.
-    raising = ev[ev["change_type"].isin(["new", "increase"])]
-    cutting = ev[ev["change_type"].isin(["cut", "end"])]
-    daily_flags = pd.DataFrame({
-        # announced -> active (only when activation comes after the announcement)
-        "incentive_announced_dummy": window_flags(
-            days, list(zip(raising["announced_date"], raising["active_from"]))),
-        "incentive_cut_announced_dummy": window_flags(
-            days, list(zip(cutting["announced_date"], cutting["active_from"]))),
-        # cars already qualify (active_from) but applications not open yet
-        "incentive_application_pending_dummy": window_flags(
-            days, list(zip(ev["active_from"], ev["application_open_date"]))),
-    }, index=days)
-    # Monthly mean of a 0/1 daily flag = share of the month's days covered;
-    # the month gets 1 if that share is at least DUMMY_MIN_SHARE.
-    dummies = (daily_flags.groupby(month).mean() >= DUMMY_MIN_SHARE).astype("int64")
-    dummies = dummies.rename_axis("date").reset_index()
 
-    # --- lag reference table --------------------------------------------------
-    # Keeps the announcement -> activation information that the monthly
-    # features summarise, so lags can be checked or used to build other features.
-    lags = ev[["regime_id", "name", "change_type"] + DATE_COLS].copy()
-    lags["lag_announce_to_active_days"] = (lags["active_from"] - lags["announced_date"]).dt.days
-    lags["lag_announce_to_application_days"] = (
-        lags["application_open_date"] - lags["announced_date"]).dt.days
+def monthly_announced_dummy(reg: pd.DataFrame, days: pd.DatetimeIndex, month: pd.DatetimeIndex) -> pd.DataFrame:
+    """1 in the months between the announcement and the start of any regime."""
+    # Same rule for every regime, whatever the direction of the change.
+    flags = flag_per_day(days, list(zip(reg["announced_date"], reg["active_from"])))
+    # The monthly mean of a 0/1 daily flag is the share of the month's days
+    # covered by a window: the month is 1 if it reaches MIN_DAYS_SHARE.
+    out = (flags.groupby(month).mean() >= MIN_DAYS_SHARE).astype("int64")
+    return out.rename("incentive_announced_dummy").rename_axis("date").reset_index()
+
+
+def regime_lags(reg: pd.DataFrame) -> pd.DataFrame:
+    """One row per regime with the lags (in days) between its official dates."""
+    out = reg[["regime_id", "name", "change_type"] + DATE_COLS].copy()
+    out["lag_announce_to_active_days"] = (out["active_from"] - out["announced_date"]).dt.days
+    out["lag_announce_to_application_days"] = (out["application_open_date"] - out["announced_date"]).dt.days
     # Retroactive = cars qualified before buyers could apply.
-    lags["retroactive"] = lags["application_open_date"] > lags["active_from"]
+    out["retroactive"] = out["application_open_date"] > out["active_from"]
+    return out
 
-    return amounts, dummies, lags
+
+def build(regimes_file: Path, end_date: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Build the three output tables for one country."""
+    reg = load_regimes(regimes_file, end_date)
+
+    # Every day of the study window, and the month (1st day) each day belongs to.
+    days = pd.date_range(START_DATE, pd.Timestamp(end_date) + pd.offsets.MonthEnd(0), freq="D")
+    month = days.to_period("M").to_timestamp()
+
+    return (
+        monthly_amounts(reg, days, month),
+        monthly_announced_dummy(reg, days, month),
+        regime_lags(reg),
+    )
 
 
+# ------------------------------------------------------------------------------
+# MAIN
+# ------------------------------------------------------------------------------
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build monthly incentive features for one country.")
     parser.add_argument("--country", required=True, choices=sorted(FILE_PREFIX), help="country code, e.g. DE")
     parser.add_argument("--end", default=END_DATE, help=f"last month, YYYY-MM-01 (default {END_DATE})")
     args = parser.parse_args()
 
-    END_DATE = args.end
-    EVENTS_FILE = REPO_DIR / args.country / "raw_data" / "incentives" / f"incentive_events_{args.country}.csv"
-    INTERIM_DIR = REPO_DIR / args.country / "interim"
-    if not EVENTS_FILE.exists():
+    regimes_file = REPO_DIR / args.country / "raw_data" / "incentives" / f"incentive_events_{args.country}.csv"
+    if not regimes_file.exists():
         raise FileNotFoundError(
-            f"{EVENTS_FILE} not found: copy common/templates/incentive_events_TEMPLATE.csv there and fill it in")
-    INTERIM_DIR.mkdir(parents=True, exist_ok=True)
+            f"{regimes_file} not found: copy common/templates/incentive_events_TEMPLATE.csv there and fill it in")
+    interim_dir = REPO_DIR / args.country / "interim"
+    interim_dir.mkdir(parents=True, exist_ok=True)
     prefix = FILE_PREFIX[args.country]
 
-    amounts, dummies, lags = build()
-    # Parquet for code, CSV for people and git diffs.
-    amounts.to_parquet(INTERIM_DIR / f"{prefix}_incentive_amount.parquet", index=False)
-    amounts.to_csv(INTERIM_DIR / f"{prefix}_incentive_amount.csv", index=False)
-    dummies.to_parquet(INTERIM_DIR / f"{prefix}_incentive_dummy.parquet", index=False)
-    dummies.to_csv(INTERIM_DIR / f"{prefix}_incentive_dummy.csv", index=False)
-    lags.to_csv(INTERIM_DIR / f"{prefix}_incentive_lags.csv", index=False)
+    amounts, dummy, lags = build(regimes_file, args.end)
 
+    # Parquet for code, CSV for people and git diffs.
+    for table, name in [(amounts, "incentive_amount"), (dummy, "incentive_dummy")]:
+        table.to_parquet(interim_dir / f"{prefix}_{name}.parquet", index=False)
+        table.to_csv(interim_dir / f"{prefix}_{name}.csv", index=False)
+    lags.to_csv(interim_dir / f"{prefix}_incentive_lags.csv", index=False)
+
+    # Quick visual check: the lags of each regime, then only the months in
+    # which at least one value changes from the previous month.
     print(lags.drop(columns=["name"]).to_string(index=False))
-    # Print only the months where some value changes, for a quick visual check.
-    both = amounts.merge(dummies, on="date")
-    changed = both.drop(columns="date").ne(both.drop(columns="date").shift()).any(axis=1)
+    both = amounts.merge(dummy, on="date").set_index("date")
+    changed = both.ne(both.shift()).any(axis=1)
     print("\nMonths where something changes:")
-    print(both[changed].to_string(index=False))
+    print(both[changed].reset_index().to_string(index=False))

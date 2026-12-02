@@ -98,26 +98,23 @@ Events table:
 | Column | Definition |
 |---|---|
 | `regime_id`, `name` | Short id (`R0`, `R1`, ...) and name |
-| `change_type` | `new` / `increase` (buyers expected to **wait**) or `cut` / `end` (buyers expected to **buy earlier**) |
+| `change_type` | `new`, `increase`, `cut`, `end` or `extension` (same rules for a longer period). Documentation only: it is **not** used to build the features, so no direction of the effect is assumed |
 | `eligible_buyers` | e.g. `all`, `private`, `private_income_tested` |
 | `announced_date` | First official announcement |
 | `active_from`, `active_to` | Registration dates the regime applies to, both inclusive. Leave `active_to` empty if the regime is still in force. Regimes must not overlap |
 | `application_open_date` | When buyers could actually apply (later than `active_from` = retroactive) |
-| `bev_public_max_eur`, `phev_public_max_eur` | Maximum **public** grant per car |
-| `bev_total_max_eur`, `phev_total_max_eur` | Same, including any mandatory manufacturer/dealer discount |
-| `notes`, `source_1`, `source_2` | Rules and official sources (URLs) |
+| `bev_public_max_eur`, `phev_public_max_eur`, `hev_public_max_eur` | Maximum **public** grant per car, by type. 0 where the type is not eligible |
+| `notes`, `source_1`, `source_2` | Rules and official sources (URLs). Any mandatory manufacturer/dealer discount is written in `notes` (not a feature) |
 
-Monthly outputs (amounts are day-weighted means over the month; a dummy is 1 when at least 50% of the month's days are covered):
+Monthly outputs. Each month takes the full amounts of the regime active for most of its days (0 if none), with no partial values. The dummy is 1 when its window covers at least 50% of the month's days. Kept deliberately simple (decided with the partner): mechanical rules from official dates, nothing built on the expected effect.
 
 | Column | Unit | Definition |
 |---|---|---|
-| `incentive_amount_eur` | EUR | Maximum public grant for a BEV |
-| `incentive_total_eur` | EUR | Same, including the manufacturer share |
+| `incentive_amount_bev_eur` | EUR | Maximum public grant for a BEV (`incentive_amount_eur` in the PDF, renamed for symmetry with PHEV/HEV) |
 | `incentive_amount_phev_eur` | EUR | Maximum public grant for a PHEV |
+| `incentive_amount_hev_eur` | EUR | Maximum public grant for a HEV (DE: always 0, the Umweltbonus never covered HEVs) |
 | `incentive_regime` | text | Regime in force for most of the month (label only, not a feature) |
-| `incentive_announced_dummy` | 0/1 | A new or higher incentive is announced but not active yet |
-| `incentive_cut_announced_dummy` | 0/1 | A cut or end is announced but not in force yet |
-| `incentive_application_pending_dummy` | 0/1 | Cars already qualify but applications are not open yet |
+| `incentive_announced_dummy` | 0/1 | A change of rules (any type) is officially announced but does not apply yet: from `announced_date` to `active_from` |
 
 `_incentive_lags.csv` has one row per regime with `lag_announce_to_active_days`, `lag_announce_to_application_days` and `retroactive`.
 
@@ -137,8 +134,8 @@ The following columns are added:
 | `charging_points_per_1k_cars` | total points / monthly registrations × 1000 (PDF formula, very seasonal) |
 | `charging_points_per_1k_cars_12m` | Same with the registrations of the last 12 months (empty in the first 11 months) |
 | `month_sin`, `month_cos` | sin/cos(2π · month / 12) |
-| `d_<col>` | Change from the previous month, for: `bev_share`, `plug-in_share`, `ev_share`, `petrol_price_eur_l`, `diesel_price_eur_l`, `elec_domestic_price_eur_kwh`, `petrol_ev_cost_ratio`, `diesel_ev_cost_ratio`, `incentive_amount_eur`, `charging_points_total` |
-| `<col>_lag<k>` | Value k = 1..12 months earlier, for: the three shares, the three prices, `petrol_ev_cost_ratio`, `petrol_phev_cost_ratio`, `diesel_ev_cost_ratio`, the two savings, `incentive_amount_eur`, `incentive_amount_phev_eur` and the three incentive dummies |
+| `d_<col>` | Change from the previous month, for: `bev_share`, `plug-in_share`, `ev_share`, `petrol_price_eur_l`, `diesel_price_eur_l`, `elec_domestic_price_eur_kwh`, `petrol_ev_cost_ratio`, `diesel_ev_cost_ratio`, `incentive_amount_bev_eur`, `charging_points_total` |
+| `<col>_lag<k>` | Value k = 1..12 months earlier, for: the three shares, the three prices, `petrol_ev_cost_ratio`, `petrol_phev_cost_ratio`, `diesel_ev_cost_ratio`, the two savings, `incentive_amount_bev_eur`, `incentive_amount_phev_eur`, `incentive_amount_hev_eur` and `incentive_announced_dummy` |
 
 Leakage warning: to predict month t, do not use the same-month registrations or shares, their
 `d_`, or `charging_points_per_1k_cars*` (they divide by the same-month registrations). Use the

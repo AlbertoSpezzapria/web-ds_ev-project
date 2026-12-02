@@ -55,9 +55,8 @@ LAG_COLS = [
     "petrol_price_eur_l", "diesel_price_eur_l", "elec_domestic_price_eur_kwh",
     "petrol_ev_cost_ratio", "petrol_phev_cost_ratio", "diesel_ev_cost_ratio",
     "petrol_ev_saving_100km", "diesel_ev_saving_100km",
-    "incentive_amount_eur", "incentive_amount_phev_eur",
-    "incentive_announced_dummy", "incentive_cut_announced_dummy",
-    "incentive_application_pending_dummy",
+    "incentive_amount_bev_eur", "incentive_amount_phev_eur", "incentive_amount_hev_eur",
+    "incentive_announced_dummy",
 ]
 
 # Columns that get a month-on-month difference (to make series stationary).
@@ -65,7 +64,7 @@ DIFF_COLS = [
     "bev_share", "plug-in_share", "ev_share",
     "petrol_price_eur_l", "diesel_price_eur_l", "elec_domestic_price_eur_kwh",
     "petrol_ev_cost_ratio", "diesel_ev_cost_ratio",
-    "incentive_amount_eur", "charging_points_total",
+    "incentive_amount_bev_eur", "charging_points_total",
 ]
 
 # ------------------------------------------------------------------------------
@@ -177,6 +176,6 @@ if __name__ == "__main__":
     preview = [
         "date", "bev_share", "ev_share", "cost_petrol_100km", "cost_ev_100km",
         "petrol_ev_cost_ratio", "charging_points_per_100k",
-        "charging_points_per_1k_cars_12m", "incentive_amount_eur",
+        "charging_points_per_1k_cars_12m", "incentive_amount_bev_eur",
     ]
     print(dataset[preview].tail(6).to_string(index=False))
