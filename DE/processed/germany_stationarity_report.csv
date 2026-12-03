@@ -1,0 +1,12 @@
+train_end,feature,output_column,diff_order,adf_p_levels,kpss_p_levels,adf_p_final,kpss_p_final,stationary
+2025-10-01,bev_share,bev_share_diff2,2,0.4909,0.01,0.0,0.1,True
+2025-10-01,phev_share,phev_share_diff1,1,0.0995,0.0691,0.0,0.1,True
+2025-10-01,hev_share,hev_share_diff1,1,0.6324,0.01,0.0,0.1,True
+2025-10-01,cost_petrol_100km,cost_petrol_100km_diff1,1,0.6629,0.01,0.0,0.1,True
+2025-10-01,cost_diesel_100km,cost_diesel_100km_diff1,1,0.5807,0.01,0.0,0.1,True
+2025-10-01,cost_ev_100km,cost_ev_100km_diff1,1,0.7657,0.01,0.0,0.1,True
+2025-10-01,charging_points_per_100k,charging_points_per_100k_diff2,2,0.863,0.01,0.0,0.1,True
+2025-10-01,incentive_bev_dummy,incentive_bev_dummy,0,,,,,not tested (0/1 dummy)
+2025-10-01,incentive_phev_dummy,incentive_phev_dummy,0,,,,,not tested (0/1 dummy)
+2025-10-01,incentive_hev_dummy,incentive_hev_dummy,0,,,,,not tested (0/1 dummy)
+2025-10-01,incentive_announced_dummy,incentive_announced_dummy,0,,,,,not tested (0/1 dummy)
