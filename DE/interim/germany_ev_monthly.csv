@@ -1,4 +1,4 @@
-date,bev_registrations,hybrid_registrations,plug-in_registrations,total_registrations,bev_share,plug-in_share,hybrid_share
+date,bev_registrations,hev_registrations,phev_registrations,total_registrations,bev_share,phev_share,hev_share
 2019-01-01,4648,13052,2119,265702,1.75,0.8,4.91
 2019-02-01,4637,12945,2202,268867,1.72,0.82,4.81
 2019-03-01,6616,14676,3061,345523,1.91,0.89,4.25

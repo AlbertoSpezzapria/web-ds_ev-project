@@ -21,7 +21,7 @@ months covered by EVERY input (inner join): currently 2019-01 to 2026-10.
 Columns added here (the others come unchanged from the interim tables):
     country                           "DE"
     elec_price_estimated              1 if the month's half-year has no Eurostat price yet
-    ev_share                          bev_share + plug-in_share (percent)
+    ev_share                          bev_share + phev_share (percent)
     diesel_ev_cost_ratio              cost_diesel_100km / cost_ev_100km
     petrol_ev_saving_100km            cost_petrol_100km - cost_ev_100km (EUR saved per 100 km)
     diesel_ev_saving_100km            cost_diesel_100km - cost_ev_100km
@@ -51,7 +51,7 @@ MAX_LAG = 12  # months
 # Columns that get lags t-1..t-12: target history (baseline model), prices,
 # cost spreads and incentives, as listed in the PDF.
 LAG_COLS = [
-    "bev_share", "plug-in_share", "ev_share",
+    "bev_share", "phev_share", "ev_share",
     "petrol_price_eur_l", "diesel_price_eur_l", "elec_domestic_price_eur_kwh",
     "petrol_ev_cost_ratio", "petrol_phev_cost_ratio", "diesel_ev_cost_ratio",
     "petrol_ev_saving_100km", "diesel_ev_saving_100km",
@@ -61,7 +61,7 @@ LAG_COLS = [
 
 # Columns that get a month-on-month difference (to make series stationary).
 DIFF_COLS = [
-    "bev_share", "plug-in_share", "ev_share",
+    "bev_share", "phev_share", "ev_share",
     "petrol_price_eur_l", "diesel_price_eur_l", "elec_domestic_price_eur_kwh",
     "petrol_ev_cost_ratio", "diesel_ev_cost_ratio",
     "incentive_amount_bev_eur", "charging_points_total",
@@ -119,7 +119,7 @@ def add_derived(df: pd.DataFrame) -> pd.DataFrame:
     # --- derived target -------------------------------------------------------
     # All cars with a plug (BEV + PHEV), in percent like the other shares.
     out["ev_share"] = (
-        100 * (out["bev_registrations"] + out["plug-in_registrations"]) / out["total_registrations"]
+        100 * (out["bev_registrations"] + out["phev_registrations"]) / out["total_registrations"]
     ).round(2)
 
     # --- relative convenience of electric driving -----------------------------

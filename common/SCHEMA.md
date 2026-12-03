@@ -26,15 +26,14 @@ file in the same commit.
 |---|---|---|
 | `date` | date | Month |
 | `bev_registrations` | cars | Battery electric cars registered (Ember "Battery electric") |
-| `hybrid_registrations` | cars | Full hybrids that **cannot** be plugged in (HEV, Ember "Hybrid") |
-| `plug-in_registrations` | cars | Plug-in hybrids (PHEV, Ember "Plug-in hybrid") |
+| `hev_registrations` | cars | Full hybrids that **cannot** be plugged in (HEV, Ember "Hybrid") |
+| `phev_registrations` | cars | Plug-in hybrids (PHEV, Ember "Plug-in hybrid") |
 | `total_registrations` | cars | All new cars (Ember "All drivetrains") |
 | `bev_share` | % | BEV / total. **Target** |
-| `plug-in_share` | % | PHEV / total. **Target** |
-| `hybrid_share` | % | HEV / total |
+| `phev_share` | % | PHEV / total. **Target** |
+| `hev_share` | % | HEV / total. Secondary **target** |
 
-HEVs are not EVs: they must never be added to `plug-in_*`.
-Note: names with a hyphen (`plug-in_share`) need `df["plug-in_share"]`, because `df.plug-in_share` does not work.
+HEVs are not EVs: they must never be added to `phev_*`.
 
 ### `<country>_fuel_prices`: pump prices (source: EU Weekly Oil Bulletin, "Prices with taxes")
 
@@ -134,12 +133,41 @@ The following columns are added:
 | `charging_points_per_1k_cars` | total points / monthly registrations × 1000 (PDF formula, very seasonal) |
 | `charging_points_per_1k_cars_12m` | Same with the registrations of the last 12 months (empty in the first 11 months) |
 | `month_sin`, `month_cos` | sin/cos(2π · month / 12) |
-| `d_<col>` | Change from the previous month, for: `bev_share`, `plug-in_share`, `ev_share`, `petrol_price_eur_l`, `diesel_price_eur_l`, `elec_domestic_price_eur_kwh`, `petrol_ev_cost_ratio`, `diesel_ev_cost_ratio`, `incentive_amount_bev_eur`, `charging_points_total` |
+| `d_<col>` | Change from the previous month, for: `bev_share`, `phev_share`, `ev_share`, `petrol_price_eur_l`, `diesel_price_eur_l`, `elec_domestic_price_eur_kwh`, `petrol_ev_cost_ratio`, `diesel_ev_cost_ratio`, `incentive_amount_bev_eur`, `charging_points_total` |
 | `<col>_lag<k>` | Value k = 1..12 months earlier, for: the three shares, the three prices, `petrol_ev_cost_ratio`, `petrol_phev_cost_ratio`, `diesel_ev_cost_ratio`, the two savings, `incentive_amount_bev_eur`, `incentive_amount_phev_eur`, `incentive_amount_hev_eur` and `incentive_announced_dummy` |
 
 Leakage warning: to predict month t, do not use the same-month registrations or shares, their
 `d_`, or `charging_points_per_1k_cars*` (they divide by the same-month registrations). Use the
 `_lag` versions.
+
+## Model dataset: `<CC>/processed/<country>_model_dataset`
+
+Only the features used for training, already made stationary and lagged. It is built from the
+final dataset (DE: `DE/src/07_build_model_dataset.py`).
+
+**Features, in levels before the transformation** (decided with the partner; names as in this
+file for every country):
+
+| Group | Columns |
+|---|---|
+| Targets | `bev_share`, `phev_share`, `hev_share` |
+| Running costs per 100 km (EUR) | `cost_petrol_100km`, `cost_diesel_100km`, `cost_ev_100km` (electric car, blended home/public charging price) |
+| Infrastructure | `charging_points_per_100k` |
+| Incentives (0/1) | `incentive_bev_dummy`, `incentive_phev_dummy`, `incentive_hev_dummy` (1 when the public grant for that car type is > 0) and `incentive_announced_dummy` |
+| Calendar | `month_sin`, `month_cos` |
+
+**Stationarity.** Each target, saving and infrastructure series is stationary when ADF rejects a
+unit root (p < 0.05) **and** KPSS does not reject stationarity (p ≥ 0.05). If it is not, it is
+differenced (t − t−1) and tested again, at most twice. The tests use only the months up to
+`TRAIN_END`, so the test period does not influence the choice. The incentive dummies and the
+calendar are not tested and stay as they are. The column name records the transformation:
+`<col>_level`, `<col>_diff1`, `<col>_diff2`. Each country writes its choices to
+`<country>_stationarity_report.csv`, so the order can differ between countries.
+
+**Lags.** Every feature enters with lags 1, 2 and 3 months (`<name>_lag1..3`). The transformed
+targets are also kept at lag 0: they are the values to predict (y), never inputs. `month_sin` and
+`month_cos` are kept at lag 0 only. The first rows, where a difference or a lag is missing, are
+dropped.
 
 ## Assumptions
 
@@ -169,5 +197,6 @@ Country-specific charging parameters (constant over time):
 | electricity_prices | ✅ | ✅ |
 | population | ✅ | ✅ (Eurostat on 1 January, interpolated and extrapolated) |
 | charging_points | ⚠️ uses `charging_points_ac/dc`: rename to `normal/fast` | ✅ (BNetzA) |
-| incentives | ❌ needs `IT/raw_data/incentives/incentive_events_IT.csv` | ✅ |
-| final dataset | ❌ | ✅ (`DE/src/06_build_dataset.py`) |
+| incentives | ✅ on `it-pipeline` (`06_incentives.py`, same output columns) | ✅ |
+| final dataset | ⚠️ `it-pipeline` has its own (`07_dataset_composition.py`), with different names | ✅ (`DE/src/06_build_dataset.py`) |
+| model dataset | ⚠️ `it-pipeline` (`08_differentiation.py`, `09_final_dataset.py`): to align: one 0/1 dummy for all incentives instead of one per car type, extra cost columns, lag 0 of the inputs, renamed columns | ✅ (`DE/src/07_build_model_dataset.py`) |
