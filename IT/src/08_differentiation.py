@@ -9,186 +9,113 @@ warnings.filterwarnings("ignore")
 # ------------------------------------------------------------------------------
 # CONFIGURAZIONE PERCORSI E PARAMETRI
 # ------------------------------------------------------------------------------
-BASE_DIR = (
-    Path(__file__).resolve().parent.parent
-    if "__file__" in globals()
-    else Path.cwd()
-)
+SCRIPT_DIR = Path(__file__).resolve().parent
+if (SCRIPT_DIR.parent / "interim").exists():
+    PROJECT_DIR = SCRIPT_DIR.parent
+elif (Path.cwd() / "interim").exists():
+    PROJECT_DIR = Path.cwd()
+else:
+    PROJECT_DIR = Path.cwd() / "IT"
 
-PROCESSED_DIR = BASE_DIR / "processed"
-REPORTS_DIR = BASE_DIR / "reports"
-REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-
-INPUT_PARQUET = PROCESSED_DIR / "features_no_diff.parquet"
-INPUT_CSV = PROCESSED_DIR / "features_no_diff.csv"
-
-OUTPUT_PARQUET = PROCESSED_DIR / "features_stationary.parquet"
-OUTPUT_CSV = PROCESSED_DIR / "features_stationary.csv"
-REPORT_CSV = REPORTS_DIR / "stationarity_differencing_report.csv"
+INTERIM_DIR = PROJECT_DIR / "interim"
+INPUT_CSV = INTERIM_DIR / "italy_features_aggregated.csv"
+OUTPUT_CSV = INTERIM_DIR / "italy_features_stationary.csv"
+OUTPUT_PARQUET = INTERIM_DIR / "italy_features_stationary.parquet"
 
 ALPHA = 0.05
 MAX_DIFF_ORDER = 4
-TRAIN_END = None  # Imposta es. "2024-12-01" se vuoi determinare l'ordine d solo sul training set
 
 
 # ------------------------------------------------------------------------------
-# HELPER DI LETTURA E TEST STATISTICI
+# FILTRO COLONNE DA ESCLUDERE E TEST ADF + KPSS
 # ------------------------------------------------------------------------------
-def load_features_no_diff() -> pd.DataFrame:
-    if INPUT_PARQUET.exists():
-        df = pd.read_parquet(INPUT_PARQUET)
-    elif INPUT_CSV.exists():
-        df = pd.read_csv(INPUT_CSV)
-    else:
-        raise FileNotFoundError(
-            f"File non trovato né in {INPUT_PARQUET} né in {INPUT_CSV}"
-        )
-
-    if "date" in df.columns:
-        df["date"] = pd.to_datetime(df["date"])
-        df = df.sort_values("date").reset_index(drop=True)
-
-    return df
+def is_excluded_incentive_feature(col_name: str) -> bool:
+    return ("incentive_amount" in col_name) or ("incentive_announced" in col_name)
 
 
-def is_dummy_column(col_name: str, series: pd.Series) -> bool:
-    if col_name.lower().startswith("dummy_") or col_name.lower().endswith("_dummy"):
-        return True
-    unique_vals = set(series.dropna().unique())
-    return unique_vals.issubset({0, 1, 0.0, 1.0})
-
-
-def adf_kpss_test(series: pd.Series, alpha: float = ALPHA) -> tuple[float, float, bool]:
+def adf_kpss_stationary(series: pd.Series, alpha: float = ALPHA) -> tuple[float, float, bool]:
     clean = series.dropna().astype(float)
+    if len(clean) < 10:
+        return np.nan, np.nan, False
     adf_p = float(adfuller(clean, autolag="AIC")[1])
     kpss_p = float(kpss(clean, regression="c", nlags="auto")[1])
-    is_stationary = (adf_p < alpha) and (kpss_p >= alpha)
-    return adf_p, kpss_p, is_stationary
+    return adf_p, kpss_p, (adf_p < alpha) and (kpss_p >= alpha)
 
 
 # ------------------------------------------------------------------------------
-# DIFFERENZIAZIONE ITERATIVA FINO ALLA STAZIONARIETÀ
+# ITERAZIONE TEST + DIFFERENZIAZIONE SENZA RIMUOVERE RIGHE
 # ------------------------------------------------------------------------------
-def transform_to_stationary(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    if TRAIN_END is not None and "date" in df.columns:
-        test_mask = df["date"] <= pd.to_datetime(TRAIN_END)
-    else:
-        test_mask = pd.Series(True, index=df.index)
-
-    out_df = pd.DataFrame(index=df.index)
+def build_stationary_dataset(df: pd.DataFrame) -> pd.DataFrame:
+    out = pd.DataFrame(index=df.index)
     if "date" in df.columns:
-        out_df["date"] = df["date"]
-
-    report_rows = []
-    max_applied_order = 0
+        out["date"] = df["date"]
 
     feature_cols = [c for c in df.columns if c != "date"]
 
     for col in feature_cols:
-        s_full = df[col]
-
-        # 1. Ignora le dummy esogene (mantenute in livelli 0/1)
-        if is_dummy_column(col, s_full):
-            out_df[col] = s_full
-            report_rows.append({
-                "feature": col,
-                "output_column": col,
-                "tipo_variabile": "dummy",
-                "grado_differenziazione": "nessuna (dummy)",
-                "adf_p_iniziale": np.nan,
-                "kpss_p_iniziale": np.nan,
-                "adf_p_finale": np.nan,
-                "kpss_p_finale": np.nan,
-                "stazionaria": "Ignorata (mantenuta 0/1)",
-            })
+        if is_excluded_incentive_feature(col):
+            out[col] = df[col]
+            print(f"[SKIP]  {col} -> mantenuta invariata")
             continue
 
-        s_num = s_full.astype(float)
-        adf_0, kpss_0, ok_0 = adf_kpss_test(s_num[test_mask])
+        s = df[col].astype(float)
+        adf_0, kpss_0, ok_0 = adf_kpss_stationary(s)
 
-        # 2. Già stazionaria nei livelli (d = 0)
         if ok_0:
-            new_col = f"{col}_level"
-            out_df[new_col] = s_num
-            report_rows.append({
-                "feature": col,
-                "output_column": new_col,
-                "tipo_variabile": "continua",
-                "grado_differenziazione": 0,
-                "adf_p_iniziale": round(adf_0, 4),
-                "kpss_p_iniziale": round(kpss_0, 4),
-                "adf_p_finale": round(adf_0, 4),
-                "kpss_p_finale": round(kpss_0, 4),
-                "stazionaria": "Sì (livelli I(0))",
-            })
+            out[col] = s
+            print(f"[I(0)]  {col} -> già stazionaria (ADF p={adf_0:.4f}, KPSS p={kpss_0:.4f})")
             continue
 
-        # 3. Differenziazione iterativa d = 1, 2, ..., MAX_DIFF_ORDER
-        curr_series = s_num.copy()
-        achieved = False
+        curr = s.copy()
+        stationary_found = False
 
         for d in range(1, MAX_DIFF_ORDER + 1):
-            curr_series = curr_series.diff()
-            adf_d, kpss_d, ok_d = adf_kpss_test(curr_series[test_mask])
+            curr = curr.diff()
+            adf_d, kpss_d, ok_d = adf_kpss_stationary(curr)
 
             if ok_d:
                 new_col = f"{col}_diff{d}"
-                out_df[new_col] = curr_series.round(6)
-                max_applied_order = max(max_applied_order, d)
-                report_rows.append({
-                    "feature": col,
-                    "output_column": new_col,
-                    "tipo_variabile": "continua",
-                    "grado_differenziazione": d,
-                    "adf_p_iniziale": round(adf_0, 4),
-                    "kpss_p_iniziale": round(kpss_0, 4),
-                    "adf_p_finale": round(adf_d, 4),
-                    "kpss_p_finale": round(kpss_d, 4),
-                    "stazionaria": f"Sì (diff {d} - I({d}))",
-                })
-                achieved = True
+                out[new_col] = curr
+                print(
+                    f"[I({d})]  {col} -> {new_col} "
+                    f"(ADF p={adf_d:.4f}, KPSS p={kpss_d:.4f}, NaN iniziali={curr.isna().sum()})"
+                )
+                stationary_found = True
                 break
 
-        if not achieved:
-            new_col = f"{col}_diff{MAX_DIFF_ORDER}"
-            out_df[new_col] = curr_series.round(6)
-            max_applied_order = max(max_applied_order, MAX_DIFF_ORDER)
-            report_rows.append({
-                "feature": col,
-                "output_column": new_col,
-                "tipo_variabile": "continua",
-                "grado_differenziazione": f">{MAX_DIFF_ORDER}",
-                "adf_p_iniziale": round(adf_0, 4),
-                "kpss_p_iniziale": round(kpss_0, 4),
-                "adf_p_finale": round(adf_d, 4),
-                "kpss_p_finale": round(kpss_d, 4),
-                "stazionaria": "No (verifica break strutturale)",
-            })
+        if not stationary_found:
+            fallback_col = f"{col}_diff{MAX_DIFF_ORDER}"
+            out[fallback_col] = curr
+            print(
+                f"[WARN]  {col} -> non stazionaria entro d={MAX_DIFF_ORDER}; "
+                f"salvata come {fallback_col}"
+            )
 
-    # Rimuove le prime 'max_applied_order' righe iniziali con NaN dovuti alla differenziazione
-    if max_applied_order > 0:
-        out_df = out_df.iloc[max_applied_order:].reset_index(drop=True)
-
-    report_df = pd.DataFrame(report_rows)
-    return out_df, report_df
+    return out
 
 
 # ------------------------------------------------------------------------------
 # MAIN
 # ------------------------------------------------------------------------------
 if __name__ == "__main__":
-    df_raw = load_features_no_diff()
-    df_stat, df_report = transform_to_stationary(df_raw)
+    if not INPUT_CSV.exists():
+        raise FileNotFoundError(f"File CSV di input non trovato: {INPUT_CSV}")
 
-    df_report.to_csv(REPORT_CSV, index=False)
-    df_stat.to_csv(OUTPUT_CSV, index=False)
-    df_stat.to_parquet(OUTPUT_PARQUET, index=False)
+    df_in = pd.read_csv(INPUT_CSV)
+    if "date" in df_in.columns:
+        df_in["date"] = pd.to_datetime(df_in["date"])
+        df_in = df_in.sort_values("date").reset_index(drop=True)
 
-    print(f"Report salvato in: {REPORT_CSV}\n")
-    print(df_report.to_string(index=False))
+    df_stationary = build_stationary_dataset(df_in)
+    feature_cols = [c for c in df_stationary.columns if c != "date"]
+    df_stationary[feature_cols] = df_stationary[feature_cols].round(4)
 
-    print(f"\nDataset stazionario salvato in:")
-    print(f" - {OUTPUT_CSV}")
-    print(f" - {OUTPUT_PARQUET}")
-    print(f"Dimensioni finali: {df_stat.shape[0]} righe x {df_stat.shape[1]} colonne")
-    print("Colonne finali:", list(df_stat.columns))
+
+    df_stationary.to_csv(OUTPUT_CSV, index=False)
+    df_stationary.to_parquet(OUTPUT_PARQUET, index=False)
+
+    print(f"\nSalvati in {INTERIM_DIR}:")
+    print(f" - {OUTPUT_CSV.name}")
+    print(f" - {OUTPUT_PARQUET.name}")
+    print(f"Dimensioni: {df_stationary.shape[0]} righe x {df_stationary.shape[1]} colonne")
+    print("Colonne finali:", list(df_stationary.columns))
