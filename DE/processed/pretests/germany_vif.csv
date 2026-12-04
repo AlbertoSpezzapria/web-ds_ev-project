@@ -1,0 +1,5 @@
+feature,vif
+cost_petrol_100km_diff1,3.3
+cost_diesel_100km_diff1,3.2
+cost_ev_100km_diff1,1.1
+charging_points_per_100k_diff2,1.02

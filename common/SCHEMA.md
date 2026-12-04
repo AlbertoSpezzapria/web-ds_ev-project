@@ -169,6 +169,55 @@ targets are also kept at lag 0: they are the values to predict (y), never inputs
 `month_cos` are kept at lag 0 only. The first rows, where a difference or a lag is missing, are
 dropped.
 
+The same series before the lags are saved as `<country>_stationary_series`: they are the input of
+the pre-training tests.
+
+## Pre-training tests: `<CC>/processed/pretests/`
+
+Shared script `common/src/feature_pretests.py --country <CC>`, run on the stationary series and on
+the **training months only** (up to `2025-10`). Targets: the three shares. Features: the continuous
+series; the 0/1 incentive dummies change too rarely and are judged in the models.
+
+| Test | Output | Reading |
+|---|---|---|
+| Cross-correlation after pre-whitening (AR(p) by AIC on the feature, same filter on the target), lags 1–12 | `<country>_ccf.csv` | target(t) vs feature(t − k); significant outside ±1.96/√n |
+| Granger causality, 1–6 lags (F-test) | `<country>_granger.csv` | does the feature's past improve the target's own AR model? |
+| Correlation matrix and VIF of the features | `<country>_feature_correlation.csv`, `<country>_vif.csv` | \|r\| > 0.8 or VIF > 10 = near-duplicates |
+| Summary | `<country>_pretests_summary.csv` | significant lags, strongest lag, best Granger result, `candidate` |
+
+p-values are corrected with Benjamini–Hochberg within each test. With about 77 training months the
+tests have low power: they select candidates, the models decide.
+
+## Model results: `<CC>/results/`
+
+Every model script in `common/src/models/` uses the shared framework in `evaluation.py`
+(same splits, metrics, tests and output format), so the results of all models and countries can be compared.
+
+**Evaluation design**
+
+| Setting | Value |
+|---|---|
+| Selection period | forecasts of the months up to `TRAIN_END = 2025-10`; the 12 months after it are the final hold-out test, untouched until the final forecasts |
+| Rolling origin, expanding window | for each origin T from 2022-06 to TRAIN_END − h, the model sees only the data up to T and forecasts T + h (h = 1: 40 forecasts per target) |
+| Scale | every forecast is stored and scored on the **share in levels** (percentage points), also when the model predicts a difference |
+| Metrics | MAE, RMSE, MASE = MAE / MAE of the seasonal naive on the same months (< 1 = better than last year's value) |
+| Tests | Diebold–Mariano with the Harvey–Leybourne–Newbold small-sample correction (non-nested models); Clark–West (nested models: A vs A+X, B−X vs B); both one-sided |
+
+**Files** (`<model>` = `baselines`, `lightgbm`, `mistral`, ...)
+
+| File | Columns |
+|---|---|
+| `forecasts_<model>.(parquet\|csv)` | `country, target, model, config, origin, date, horizon, y_true, y_pred, error` (one row per forecast; `error = y_pred − y_true`; `config` = feature set, e.g. `A`, `B`, `A+cost_ev_100km`, `B-cost_ev_100km`, `none` for the baselines) |
+| `metrics_<model>.csv` | `country, target, model, config, n, mae, rmse, mase` |
+
+**Reference models** (`baselines.py --country <CC>`, run first: its seasonal naive is the MASE denominator)
+
+| Model | Forecast of y(T + h) |
+|---|---|
+| `naive` | y(T) |
+| `seasonal_naive` | y(T + h − 12) |
+| `drift` | y(T) + h · (y(T) − y(first)) / (n − 1) |
+
 ## Assumptions
 
 Vehicle assumptions are the **same for every country**, so costs can be compared:

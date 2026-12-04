@@ -1,0 +1,10 @@
+country,target,model,config,n,mae,rmse,mase
+DE,bev_share,drift,none,40,3.27,5.9758,0.6963
+DE,bev_share,naive,none,40,3.3178,5.9192,0.7065
+DE,bev_share,seasonal_naive,none,40,4.6963,6.0124,1.0
+DE,hev_share,drift,none,40,1.3375,2.2477,0.3739
+DE,hev_share,naive,none,40,1.2877,2.2422,0.36
+DE,hev_share,seasonal_naive,none,40,3.5775,4.4055,1.0
+DE,phev_share,drift,none,40,1.0762,2.9905,0.2893
+DE,phev_share,naive,none,40,1.108,2.9542,0.2979
+DE,phev_share,seasonal_naive,none,40,3.7198,4.8279,1.0
