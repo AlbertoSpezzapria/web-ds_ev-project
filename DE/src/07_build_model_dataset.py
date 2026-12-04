@@ -7,6 +7,9 @@ Run after 06_build_dataset.py (from the repository root):
 Input:  DE/processed/germany_dataset.parquet (all the features, in levels)
 Output: DE/processed/germany_model_dataset.(parquet|csv)
         DE/processed/germany_stationarity_report.csv
+        DE/processed/germany_stationary_series.(parquet|csv): the stationary
+            series before the lags (one column per feature, same month),
+            input of common/src/feature_pretests.py
 
 Steps
 1. FEATURE SELECTION (decided with the project partner)
@@ -163,6 +166,10 @@ if __name__ == "__main__":
     model_df.to_parquet(PROCESSED_DIR / "germany_model_dataset.parquet", index=False)
     model_df.to_csv(PROCESSED_DIR / "germany_model_dataset.csv", index=False)
     report.to_csv(PROCESSED_DIR / "germany_stationarity_report.csv", index=False)
+    # The same series before the lags: the cross-correlation tests look for
+    # the useful lags themselves. The first rows (NaN from differencing) are kept.
+    stationary.to_parquet(PROCESSED_DIR / "germany_stationary_series.parquet", index=False)
+    stationary.to_csv(PROCESSED_DIR / "germany_stationary_series.csv", index=False)
 
     print(report.drop(columns="train_end").to_string(index=False))
     print(f"\n{len(model_df)} months ({model_df['date'].min():%Y-%m} to {model_df['date'].max():%Y-%m}), "
