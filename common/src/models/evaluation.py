@@ -19,6 +19,10 @@ OUTPUT FORMAT (<CC>/results/)
          "A+cost_ev_100km", "B-cost_ev_100km"; "none" for the baselines)
     metrics_<model>.csv              one row per country x target x model x config:
         n, mae, rmse, mase
+    tests_<model>.csv                every model except the baseline: Diebold-Mariano
+        test against the seasonal naive (dm_stat, p; p < 0.05 = significantly better)
+    selection_<model>.csv            models run with A+X / B-X configs: Clark-West tests
+        of each feature (nested_tests), p-values corrected with Benjamini-Hochberg
 """
 from pathlib import Path
 
@@ -61,6 +65,46 @@ def origins(dates: pd.DatetimeIndex, horizon: int = HORIZON, last_target: str = 
     """Forecast origins T: from FIRST_ORIGIN up to the last T whose T + horizon is <= last_target."""
     last_origin = pd.Timestamp(last_target) - pd.DateOffset(months=horizon)
     return [d for d in dates if pd.Timestamp(FIRST_ORIGIN) <= d <= last_origin]
+
+
+def load_model_dataset(country: str) -> pd.DataFrame:
+    """Model dataset of the country (stationary series and their lags), indexed by date."""
+    path = REPO_DIR / country / "processed" / f"{FILE_PREFIX[country]}_model_dataset.parquet"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found: run the country's model dataset script first")
+    df = pd.read_parquet(path)
+    df["date"] = pd.to_datetime(df["date"])
+    return df.set_index("date").sort_index()
+
+
+def target_column(model_df: pd.DataFrame, target: str) -> tuple[str, int]:
+    """Column of the target (lag 0) in the model dataset and its order of differencing.
+
+    The name carries the transformation chosen by the stationarity tests:
+    bev_share_level (0), bev_share_diff1 (1), bev_share_diff2 (2).
+    """
+    for col in model_df.columns:
+        if col.startswith(target + "_") and "_lag" not in col:
+            suffix = col[len(target) + 1:]
+            return col, 0 if suffix == "level" else int(suffix.removeprefix("diff"))
+    raise KeyError(f"no column for {target} in the model dataset")
+
+
+def to_level(pred: float, levels: pd.Series, origin: pd.Timestamp, diff_order: int) -> float:
+    """Turn a forecast of the transformed target for origin + 1 into a share in levels.
+
+    levels = the share in levels; only the months up to the origin T are read.
+        d = 0: the forecast is already the level
+        d = 1: y(T+1) = y(T) + forecast of the change
+        d = 2: y(T+1) = y(T) + (y(T) - y(T-1)) + forecast of the change of the change
+    """
+    y_t = levels.loc[origin]
+    if diff_order == 0:
+        return pred
+    if diff_order == 1:
+        return y_t + pred
+    y_t1 = levels.loc[origin - pd.DateOffset(months=1)]
+    return y_t + (y_t - y_t1) + pred
 
 
 # ------------------------------------------------------------------------------
@@ -149,11 +193,81 @@ def clark_west(y_true: np.ndarray, f_small: np.ndarray, f_big: np.ndarray) -> tu
     return stat, 1 - stats.t.cdf(stat, df=n - 1)
 
 
+def load_baseline(country: str) -> pd.DataFrame:
+    """Seasonal naive forecasts of the country (written by baselines.py)."""
+    path = REPO_DIR / country / "results" / "forecasts_baselines.parquet"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found: run baselines.py --country {country} first")
+    return pd.read_parquet(path).query("model == 'seasonal_naive'")
+
+
+def test_vs_baseline(forecasts: pd.DataFrame) -> pd.DataFrame:
+    """Diebold-Mariano test of each target x model x config against the seasonal naive.
+
+    The two sets of errors are paired month by month (same target, same
+    forecast month). The models are not nested in the seasonal naive, so the
+    plain DM test applies. p < 0.05: significantly more accurate than the
+    seasonal naive.
+    """
+    rows = []
+    keys = ["country", "target", "model", "config"]
+    for (country, target, model, config), mine in forecasts.groupby(keys, sort=False):
+        ref = load_baseline(country).query("target == @target")
+        pair = mine.merge(ref[["date", "error"]], on="date", suffixes=("", "_ref"))
+        stat, p = diebold_mariano(pair["error_ref"].to_numpy(), pair["error"].to_numpy())
+        rows.append({"country": country, "target": target, "model": model, "config": config,
+                     "reference": "seasonal_naive", "n": len(pair), "dm_stat": stat, "p": p})
+    return pd.DataFrame(rows)
+
+
+def nested_tests(forecasts: pd.DataFrame, alpha: float = 0.05) -> pd.DataFrame:
+    """Clark-West tests of every feature X: A vs A+X (does X help alone?) and B-X vs B (is X needed in B?).
+
+    One row per target x feature. In both tests the bigger model contains the
+    smaller one, so Clark-West applies; a positive statistic means the bigger
+    model forecasts better. The p-values are corrected with Benjamini-Hochberg
+    within each test (all targets x features of the model), because many
+    features are tested at once.
+
+    evidence (the 2 x 2 reading, the selection rule is decided apart):
+        both     helps alone AND needed in B: robust signal
+        alone    helps alone, not needed in B: its information is also in other features
+        in_B     needed in B only: useful together with other features
+        none     no evidence
+    """
+    from statsmodels.stats.multitest import multipletests
+
+    rows = []
+    for (country, target, model), g in forecasts.groupby(["country", "target", "model"], sort=False):
+        by_config = {c: d.sort_values("date").set_index("date") for c, d in g.groupby("config")}
+        features = [c[2:] for c in by_config if c.startswith("A+")]
+        for x in features:
+            a, ax = by_config["A"], by_config[f"A+{x}"]
+            bx, b = by_config[f"B-{x}"], by_config["B"]
+            add_stat, add_p = clark_west(a["y_true"], a["y_pred"], ax["y_pred"])
+            rem_stat, rem_p = clark_west(b["y_true"], bx["y_pred"], b["y_pred"])
+            rows.append({
+                "country": country, "target": target, "model": model, "feature": x,
+                "mae_A": a["error"].abs().mean(), "mae_A+X": ax["error"].abs().mean(),
+                "mae_B-X": bx["error"].abs().mean(), "mae_B": b["error"].abs().mean(),
+                "cw_add_stat": add_stat, "cw_add_p": add_p,
+                "cw_remove_stat": rem_stat, "cw_remove_p": rem_p,
+            })
+    out = pd.DataFrame(rows)
+    for test in ("add", "remove"):
+        p = out[f"cw_{test}_p"].fillna(1.0)
+        out[f"cw_{test}_p_adj"] = multipletests(p, method="fdr_bh")[1]
+    helps = out["cw_add_p_adj"] < alpha
+    needed = out["cw_remove_p_adj"] < alpha
+    out["evidence"] = np.select([helps & needed, helps, needed], ["both", "alone", "in_B"], "none")
+    return out
+
+
 # ------------------------------------------------------------------------------
 # OUTPUT
 # ------------------------------------------------------------------------------
 def save_results(forecasts: pd.DataFrame, country: str, model_name: str) -> pd.DataFrame:
-    """Write forecasts_<model> and metrics_<model> to <CC>/results/ and return the metrics."""
+    """Write forecasts_<model>, metrics_<model> and tests_<model> to <CC>/results/; return the metrics."""
     out_dir = REPO_DIR / country / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
     forecasts = forecasts[FORECAST_COLS].sort_values(["target", "model", "config", "date"])
@@ -162,5 +276,16 @@ def save_results(forecasts: pd.DataFrame, country: str, model_name: str) -> pd.D
     # Parquet for code, CSV for people and git diffs.
     forecasts.to_parquet(out_dir / f"forecasts_{model_name}.parquet", index=False)
     forecasts.round({"y_true": 4, "y_pred": 4, "error": 4}).to_csv(out_dir / f"forecasts_{model_name}.csv", index=False)
+
+    # Every model except the baseline itself is tested against the baseline;
+    # dm_stat and p are also added to the metrics, next to the errors.
+    if model_name != "baselines":
+        tests = test_vs_baseline(forecasts)
+        tests.round(4).to_csv(out_dir / f"tests_{model_name}.csv", index=False)
+        metrics = metrics.merge(tests[["country", "target", "model", "config", "dm_stat", "p"]],
+                                on=["country", "target", "model", "config"])
     metrics.round(4).to_csv(out_dir / f"metrics_{model_name}.csv", index=False)
+    # Models run with the A+X / B-X configs: Clark-West test of each feature.
+    if forecasts["config"].str.startswith("A+").any():
+        nested_tests(forecasts).round(4).to_csv(out_dir / f"selection_{model_name}.csv", index=False)
     return metrics

@@ -158,7 +158,10 @@ file for every country):
 
 **Stationarity.** Each target, saving and infrastructure series is stationary when ADF rejects a
 unit root (p < 0.05) **and** KPSS does not reject stationarity (p ≥ 0.05). If it is not, it is
-differenced (t − t−1) and tested again, at most twice. The tests use only the months up to
+differenced (t − t−1) and tested again, at most twice; **the targets at most once**. A 2nd
+difference of a share over-differences it (DE `bev_share`: the January 2024 break passes for a
+unit root, and after diff2 the lag-1 autocorrelation is −0.63) and makes the models extrapolate the
+last jump. The report marks a target stopped by this cap with `capped = True`. The tests use only the months up to
 `TRAIN_END`, so the test period does not influence the choice. The incentive dummies and the
 calendar are not tested and stay as they are. The column name records the transformation:
 `<col>_level`, `<col>_diff1`, `<col>_diff2`. Each country writes its choices to
@@ -208,15 +211,19 @@ Every model script in `common/src/models/` uses the shared framework in `evaluat
 | File | Columns |
 |---|---|
 | `forecasts_<model>.(parquet\|csv)` | `country, target, model, config, origin, date, horizon, y_true, y_pred, error` (one row per forecast; `error = y_pred − y_true`; `config` = feature set, e.g. `A`, `B`, `A+cost_ev_100km`, `B-cost_ev_100km`, `none` for the baselines) |
-| `metrics_<model>.csv` | `country, target, model, config, n, mae, rmse, mase` |
+| `metrics_<model>.csv` | `country, target, model, config, n, mae, rmse, mase` (+ `dm_stat, p` for every model except the baseline) |
+| `tests_<model>.csv` | `country, target, model, config, reference, n, dm_stat, p`: Diebold–Mariano against the seasonal naive (p < 0.05 = significantly better) |
+| `selection_<model>.csv` | `country, target, model, feature, mae_A, mae_A+X, mae_B-X, mae_B, cw_add_stat, cw_add_p, cw_remove_stat, cw_remove_p, cw_add_p_adj, cw_remove_p_adj, evidence`: Clark–West A vs A+X (does X help alone?) and B−X vs B (is X needed in B?); p-values corrected with Benjamini–Hochberg within each test; `evidence` = `both`, `alone`, `in_B` or `none` |
+| `mistral_answers.csv` | `target, config, origin, answer, fallback`: raw answer of every call; `fallback = True` when it could not be read and the last value was used |
+| `importance_lightgbm.csv` | `target, config, feature, gain_share`: share of the total gain of each input, mean over the 40 fits |
 
-**Reference models** (`baselines.py --country <CC>`, run first: its seasonal naive is the MASE denominator)
+**Models** (one per family, decided with the project partner)
 
-| Model | Forecast of y(T + h) |
-|---|---|
-| `naive` | y(T) |
-| `seasonal_naive` | y(T + h − 12) |
-| `drift` | y(T) + h · (y(T) − y(first)) / (n − 1) |
+| Family | Script | Configs | Forecast |
+|---|---|---|---|
+| Baseline | `baselines.py` (run first: reference of the MASE and of the DM test) | `none` | `seasonal_naive`: y(T + 1) = y(T − 11) |
+| Trees | `lightgbm_model.py` | `A` = lags 1–3 of the target + `month_sin/cos`; `B` = A + lags 1–3 of every exogenous feature (other targets excluded); `A+X` / `B-X` for each exogenous feature X (all its lags; features constant over the sample, e.g. the DE HEV grant dummy, are left out) | predicts the stationary target, turned back into levels; fixed hyperparameters, refitted at each origin |
+| LLM | `mistral_model.py` (Mistral 7B, local via Ollama) | `A` = the target series + month of the year; `B` = A + running costs, charging points, incentive and announced dummies, all in levels | anonymised prompt (no country, names or years; series rescaled so the max is 10), the table of months up to T, JSON answer; temperature 0, fixed seed, answers cached in `results/cache/` |
 
 ## Assumptions
 

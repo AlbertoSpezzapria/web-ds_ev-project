@@ -1,0 +1,7 @@
+country,target,model,config,reference,n,dm_stat,p
+DE,bev_share,mistral,A,seasonal_naive,40,1.067,0.1463
+DE,bev_share,mistral,B,seasonal_naive,40,-0.4295,0.665
+DE,hev_share,mistral,A,seasonal_naive,40,1.7834,0.0412
+DE,hev_share,mistral,B,seasonal_naive,40,2.359,0.0117
+DE,phev_share,mistral,A,seasonal_naive,40,0.8685,0.1952
+DE,phev_share,mistral,B,seasonal_naive,40,-0.2303,0.5905

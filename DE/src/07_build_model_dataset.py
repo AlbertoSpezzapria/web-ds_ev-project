@@ -28,6 +28,15 @@ Steps
    it is differenced (value - value of the previous month) and tested again,
    up to MAX_DIFF times. The tests use only the months up to TRAIN_END, so the
    choice of the transformation does not look at the test period.
+   EXCEPTION FOR THE TARGETS: they are differenced at most once
+   (MAX_DIFF_TARGETS). The tests asked for a 2nd difference of bev_share,
+   because the break of January 2024 (end of the Umweltbonus) looks like a
+   unit root to them. But a 2nd difference over-differences the share
+   (autocorrelation at lag 1 of -0.63) and makes the models extrapolate the
+   last jump: after the incentive shocks the forecasts missed by 26 points.
+   With the 1st difference, "no change predicted" means "same share as last
+   month", a sound starting point. The report keeps the test results and
+   marks the capped series.
    Not tested, kept as 0/1: the incentive dummies. Not tested either:
    month_sin/cos (deterministic).
    Output names: <col>_level (d = 0), <col>_diff1, <col>_diff2.
@@ -51,6 +60,7 @@ from statsmodels.tsa.stattools import adfuller, kpss
 # ------------------------------------------------------------------------------
 ALPHA = 0.05              # significance level of both tests
 MAX_DIFF = 2              # never difference more than twice
+MAX_DIFF_TARGETS = 1      # targets: at most once (see step 2 of the docstring)
 TRAIN_END = "2025-10-01"  # last month used to choose the transformation
                           # (hold-out test: 2025-11 to 2026-10, see MODELING_PLAN.md)
 LAGS = [1, 2, 3]          # months
@@ -115,8 +125,9 @@ def make_stationary(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         series = df[col].astype(float)
         adf_0, kpss_0, ok = stationarity_tests(series[train])
         adf_p, kpss_p, d = adf_0, kpss_0, 0
+        max_d = MAX_DIFF_TARGETS if col in TARGETS else MAX_DIFF
         # Difference once more while the series fails the tests.
-        while not ok and d < MAX_DIFF:
+        while not ok and d < max_d:
             series = series.diff()
             d += 1
             adf_p, kpss_p, ok = stationarity_tests(series[train])
@@ -130,6 +141,8 @@ def make_stationary(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
             # False = still not stationary after MAX_DIFF differences
             # (usually a structural break): to be checked by hand.
             "stationary": ok,
+            # The tests would difference again, but the cap stops them.
+            "capped": (not ok) and d == max_d and max_d < MAX_DIFF,
         })
 
     for col in UNTESTED:

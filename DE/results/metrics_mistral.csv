@@ -1,0 +1,7 @@
+country,target,model,config,n,mae,rmse,mase,dm_stat,p
+DE,bev_share,mistral,A,40,4.0336,5.2305,0.8589,1.067,0.1463
+DE,bev_share,mistral,B,40,4.6318,6.1382,0.9863,-0.4295,0.665
+DE,hev_share,mistral,A,40,3.0647,4.0224,0.8567,1.7834,0.0412
+DE,hev_share,mistral,B,40,2.7888,3.7121,0.7796,2.359,0.0117
+DE,phev_share,mistral,A,40,3.5113,4.5723,0.944,0.8685,0.1952
+DE,phev_share,mistral,B,40,3.59,4.9202,0.9651,-0.2303,0.5905
