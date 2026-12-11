@@ -29,6 +29,16 @@ TESTS (targets = bev/phev/hev share; features = the continuous series)
    Correlation matrix and VIF (variance inflation factor). Near-duplicates
    (|r| > 0.8 or VIF > 10) should be kept as one feature or tested as a group.
 
+4. Noise of each series (targets and continuous features)
+   Classic standard deviation (sigma) against two robust ones that ignore the
+   few extreme months: sigma_mad = 1.4826 x median |x - median(x)| and
+   sigma_iqr = IQR / 1.349 (both equal sigma for normal data).
+   sigma / sigma_mad ~ 1: steady noise; >> 1 (> 1.5): the variance comes from a
+   few spikes (e.g. an incentive change), reported with the month of the
+   largest robust deviation. Excess kurtosis > 0: fatter tails than normal.
+   Ljung-Box (lags 6 and 12): is the series white noise (p >= 0.05), i.e.
+   without autocorrelation a model could use?
+
 MULTIPLE TESTING
    Many tests are run at once (targets x features x lags): at the 5% level some
    come out significant by chance. All p-values of a test family are corrected
@@ -47,6 +57,9 @@ OUTPUTS (<CC>/processed/pretests/)
     <prefix>_granger.csv             target, feature, lags, F, p, p_adj, significant
     <prefix>_feature_correlation.csv correlation matrix of the features
     <prefix>_vif.csv                 VIF of each feature
+    <prefix>_noise.csv               one row per series: n, std, sigma_mad, sigma_iqr,
+                                     std_mad, kurtosis, peak_date, peak_z,
+                                     ljungbox_p6, ljungbox_p12
     <prefix>_pretests_summary.csv    one row per target x feature: significant
                                      lags, strongest lag, best Granger result,
                                      and whether it is a candidate
@@ -62,6 +75,7 @@ from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.tools.tools import add_constant
 from statsmodels.tsa.ar_model import ar_select_order
+from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tsa.stattools import grangercausalitytests
 
 # ------------------------------------------------------------------------------
@@ -213,6 +227,31 @@ def summarise(ccf: pd.DataFrame, gr: pd.DataFrame) -> pd.DataFrame:
 # ------------------------------------------------------------------------------
 # MAIN
 # ------------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
+# TEST 4: NOISE (CLASSIC VS ROBUST VARIANCE) AND WHITE NOISE
+# ------------------------------------------------------------------------------
+def noise(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """Classic and robust spread of each series, its most extreme month, and Ljung-Box."""
+    rows = []
+    for col in columns:
+        x = df[col].dropna()
+        med = x.median()
+        sigma_mad = 1.4826 * (x - med).abs().median()
+        sigma_iqr = (x.quantile(0.75) - x.quantile(0.25)) / 1.349
+        z = (x - med) / sigma_mad if sigma_mad > 0 else pd.Series(np.nan, index=x.index)
+        lb = acorr_ljungbox(x, lags=[6, 12])
+        rows.append({
+            "series": col, "n": len(x), "std": x.std(ddof=1),
+            "sigma_mad": sigma_mad, "sigma_iqr": sigma_iqr,
+            "std_mad": x.std(ddof=1) / sigma_mad if sigma_mad > 0 else np.nan,
+            "kurtosis": x.kurt(),
+            "peak_date": z.abs().idxmax().strftime("%Y-%m") if z.notna().any() else None,
+            "peak_z": z.loc[z.abs().idxmax()] if z.notna().any() else np.nan,
+            "ljungbox_p6": lb["lb_pvalue"].iloc[0], "ljungbox_p12": lb["lb_pvalue"].iloc[1],
+        })
+    return pd.DataFrame(rows)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Cross-correlation, Granger and collinearity tests.")
     parser.add_argument("--country", required=True, choices=sorted(FILE_PREFIX), help="country code, e.g. DE")
@@ -232,15 +271,19 @@ if __name__ == "__main__":
     gr = adjust(granger(df, targets, features))
     corr, vif = collinearity(df, features)
     summary = summarise(ccf, gr)
+    noise_table = noise(df, targets + features)
 
     ccf.round(4).to_csv(out_dir / f"{prefix}_ccf.csv", index=False)
     gr.round(4).to_csv(out_dir / f"{prefix}_granger.csv", index=False)
     corr.to_csv(out_dir / f"{prefix}_feature_correlation.csv")
     vif.round(2).to_csv(out_dir / f"{prefix}_vif.csv", index=False)
     summary.to_csv(out_dir / f"{prefix}_pretests_summary.csv", index=False)
+    noise_table.round(4).to_csv(out_dir / f"{prefix}_noise.csv", index=False)
 
     print("Summary (p-values corrected with Benjamini-Hochberg):")
     print(summary.to_string(index=False))
     print("\nCollinearity between features (same month):")
     print(corr.to_string())
     print(vif.round(2).to_string(index=False))
+    print("\nNoise (classic vs robust standard deviation, Ljung-Box):")
+    print(noise_table.round(3).to_string(index=False))

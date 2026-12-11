@@ -18,9 +18,18 @@ OUTPUT FORMAT (<CC>/results/)
         (error = y_pred - y_true; config = feature set, e.g. "A", "B",
          "A+cost_ev_100km", "B-cost_ev_100km"; "none" for the baselines)
     metrics_<model>.csv              one row per country x target x model x config:
-        n, mae, rmse, mase
+        n, mae, rmse, mase                    accuracy
+        rmse_mae, sigma_mad, std_mad          shape of the errors (few big misses or steady noise?)
+        bias, bias_p                          systematic over/under-forecast
+        r2_oos, r2_oos_p                      better than the mean change (random walk + drift)?
+        da, da_p                              direction of the change guessed right?
+        dm_stat, dm_p                         every model except the baseline: Diebold-Mariano
+                                              against the seasonal naive
+        (definitions in compute_metrics)
     tests_<model>.csv                every model except the baseline: Diebold-Mariano
-        test against the seasonal naive (dm_stat, p; p < 0.05 = significantly better)
+        test against the seasonal naive (dm_stat, dm_p; dm_p < 0.05 = significantly better)
+    rolling_<model>.csv              RMSE over a moving window of ROLLING_WINDOW months
+        (main configs only), to see WHEN a model misses
     selection_<model>.csv            models run with A+X / B-X configs: Clark-West tests
         of each feature (nested_tests), p-values corrected with Benjamini-Hochberg
 """
@@ -36,6 +45,8 @@ from scipy import stats
 TRAIN_END = "2025-10-01"     # last month that can be forecast in the selection phase
 FIRST_ORIGIN = "2022-06-01"  # first origin: about 3.5 years of data to learn from
 HORIZON = 1                  # months ahead
+ROLLING_WINDOW = 6           # months in the rolling RMSE
+MAD_TO_SIGMA = 1.4826        # MAD x 1.4826 = standard deviation, for normal data
 
 TARGETS = ["bev_share", "phev_share", "hev_share"]
 
@@ -110,18 +121,125 @@ def to_level(pred: float, levels: pd.Series, origin: pd.Timestamp, diff_order: i
 # ------------------------------------------------------------------------------
 # METRICS
 # ------------------------------------------------------------------------------
-def compute_metrics(forecasts: pd.DataFrame) -> pd.DataFrame:
-    """MAE, RMSE and MASE for each country x target x model x config.
+def add_reference_levels(forecasts: pd.DataFrame) -> pd.DataFrame:
+    """Add y_origin = share at the origin T, and y_drift = y(T) + mean monthly change up to T.
 
-    MASE here = MAE of the model / MAE of the seasonal naive forecasts for the
-    SAME months (< 1: better than repeating last year's value). It needs the
-    seasonal naive forecasts of the same country, target and months, which
-    baselines.py writes to forecasts_baselines.
+    y_drift is the "random walk with drift" forecast: the historical mean of
+    the change (the target is modelled in 1st differences), recomputed at each
+    origin with the months up to T only (Campbell-Thompson). It is the
+    benchmark of R2_OOS.
+    """
+    parts = []
+    for country, g in forecasts.groupby("country", sort=False):
+        shares = load_shares(country)
+        g = g.copy()
+        g["y_origin"] = [shares.loc[o, t] for o, t in zip(g["origin"], g["target"])]
+        g["y_drift"] = [shares.loc[o, t] + shares.loc[:o, t].diff().mean()
+                        for o, t in zip(g["origin"], g["target"])]
+        parts.append(g)
+    return pd.concat(parts)
+
+
+def newey_west_mean_test(x: np.ndarray) -> tuple[float, float]:
+    """Two-sided t-test of mean(x) = 0 with Newey-West (HAC) standard errors.
+
+    Monthly errors are autocorrelated: the plain t-test would understate the
+    uncertainty. Bartlett weights up to L = floor(4 (n/100)^(2/9)) lags
+    (L = 3 with 40 forecasts). Returns (statistic, p-value).
+    """
+    x = np.asarray(x, dtype=float)
+    n = len(x)
+    x_c = x - x.mean()
+    lags = int(np.floor(4 * (n / 100) ** (2 / 9)))
+    lrv = np.sum(x_c ** 2) / n
+    for k in range(1, lags + 1):
+        lrv += 2 * (1 - k / (lags + 1)) * np.sum(x_c[k:] * x_c[:-k]) / n
+    if lrv <= 0:
+        return np.nan, np.nan
+    stat = x.mean() / np.sqrt(lrv / n)
+    return stat, 2 * (1 - stats.t.cdf(abs(stat), df=n - 1))
+
+
+def pesaran_timmermann(actual: np.ndarray, predicted: np.ndarray) -> tuple[float, float]:
+    """Is the direction of the change predicted better than by chance? One-sided Pesaran-Timmermann test.
+
+    The hit rate is compared with the rate expected if forecasts and outcomes
+    were independent, given how often each goes up. Comparing with 50% would
+    reward a model that always says "up" in a market that mostly grows.
+    Returns (statistic, p-value); NaN when the forecasts or the outcomes
+    always go the same way.
+    """
+    up_y, up_x = np.asarray(actual) > 0, np.asarray(predicted) > 0
+    n = len(up_y)
+    hit = np.mean(up_y == up_x)
+    py, px = up_y.mean(), up_x.mean()
+    p_star = py * px + (1 - py) * (1 - px)
+    var_hit = p_star * (1 - p_star) / n
+    var_star = ((2 * py - 1) ** 2 * px * (1 - px) / n + (2 * px - 1) ** 2 * py * (1 - py) / n
+                + 4 * py * px * (1 - py) * (1 - px) / n ** 2)
+    if var_hit - var_star <= 0:
+        return np.nan, np.nan
+    stat = (hit - p_star) / np.sqrt(var_hit - var_star)
+    return stat, 1 - stats.norm.cdf(stat)
+
+
+def error_metrics(g: pd.DataFrame) -> dict:
+    """All the metrics of one country x target x model x config (see compute_metrics)."""
+    e = g["error"].to_numpy()                    # y_pred - y_true
+    mae, rmse = np.abs(e).mean(), np.sqrt((e ** 2).mean())
+    sigma_mad = MAD_TO_SIGMA * np.median(np.abs(e - np.median(e)))
+    bias_stat, bias_p = newey_west_mean_test(e)
+    sse_drift = ((g["y_true"] - g["y_drift"]) ** 2).sum()
+    _, r2_p = clark_west(g["y_true"], g["y_drift"], g["y_pred"])
+    actual = (g["y_true"] - g["y_origin"]).to_numpy()
+    predicted = (g["y_pred"] - g["y_origin"]).to_numpy()
+    _, da_p = pesaran_timmermann(actual, predicted)
+    return {
+        "n": len(e), "mae": mae, "rmse": rmse,
+        "rmse_mae": rmse / mae if mae > 0 else np.nan,
+        "sigma_mad": sigma_mad,
+        "std_mad": e.std(ddof=1) / sigma_mad if sigma_mad > 0 else np.nan,
+        "bias": e.mean(), "bias_p": bias_p,
+        "r2_oos": 1 - (e ** 2).sum() / sse_drift if sse_drift > 0 else np.nan,
+        "r2_oos_p": r2_p,
+        "da": 100 * np.mean(np.sign(actual) == np.sign(predicted)),
+        "da_p": da_p,
+    }
+
+
+def compute_metrics(forecasts: pd.DataFrame) -> pd.DataFrame:
+    """Metrics of each country x target x model x config, all on the share in levels.
+
+    error = y_pred - y_true (> 0: over-forecast). Accuracy:
+        mae, rmse    in percentage points of share
+        mase         MAE / MAE of the seasonal naive on the SAME months (< 1: better
+                     than last year's value; needs forecasts_baselines)
+    Shape of the errors:
+        rmse_mae     RMSE / MAE: about 1.25 for steady normal errors, well above
+                     (> 1.5) when a few big misses dominate
+        sigma_mad    robust spread of the errors: 1.4826 x median |e - median(e)|,
+                     on the scale of a standard deviation but blind to the few
+                     extreme months
+        std_mad      standard deviation / sigma_mad: about 1 for steady noise, >> 1
+                     when a few months inflate the variance
+    Systematic error:
+        bias         mean error (> 0 over-forecast, < 0 under-forecast)
+        bias_p       two-sided Newey-West t-test of bias = 0
+    Signal:
+        r2_oos       1 - SSE model / SSE of the random walk with drift (y(T) + mean
+                     change up to T; Campbell-Thompson). > 0: the model finds more
+                     than the average trend; <= 0: no usable signal
+        r2_oos_p     one-sided Clark-West test of r2_oos > 0 (the drift forecast is
+                     nested in the models that use the past of the target)
+        da           % of months where the direction of the change y(T+1) - y(T)
+                     is guessed right
+        da_p         one-sided Pesaran-Timmermann test: better than chance, given
+                     how often the share goes up
     """
     keys = ["country", "target", "model", "config"]
-    out = (forecasts.groupby(keys, sort=False)["error"]
-           .agg(n="size", mae=lambda e: e.abs().mean(), rmse=lambda e: np.sqrt((e ** 2).mean()))
-           .reset_index())
+    forecasts = add_reference_levels(forecasts)
+    out = pd.DataFrame([{**dict(zip(keys, k)), **error_metrics(g.sort_values("date"))}
+                        for k, g in forecasts.groupby(keys, sort=False)])
 
     # Seasonal naive MAE on the same months, per country and target.
     snaive_file = lambda c: REPO_DIR / c / "results" / "forecasts_baselines.parquet"
@@ -135,7 +253,7 @@ def compute_metrics(forecasts: pd.DataFrame) -> pd.DataFrame:
             continue
         snaive_parts.append(part)
     if not snaive_parts:
-        out["mase"] = np.nan
+        out.insert(out.columns.get_loc("rmse") + 1, "mase", np.nan)
         return out
     snaive = pd.concat(snaive_parts)
 
@@ -145,8 +263,26 @@ def compute_metrics(forecasts: pd.DataFrame) -> pd.DataFrame:
         ref = snaive[(snaive["country"] == row["country"]) & (snaive["target"] == row["target"])]
         ref = ref[ref["date"].isin(mine["date"])]
         mase.append(row["mae"] / ref["error"].abs().mean() if len(ref) == len(mine) else np.nan)
-    out["mase"] = mase
+    out.insert(out.columns.get_loc("rmse") + 1, "mase", mase)
     return out
+
+
+def rolling_rmse(forecasts: pd.DataFrame, window: int = ROLLING_WINDOW) -> pd.DataFrame:
+    """RMSE over the last `window` forecasts, for each month: when does a model miss?
+
+    Only the main configs (not A+X / B-X). date = last month of the window.
+    The windows overlap, so the values are correlated: a picture, not a test.
+    A flat line = steady errors; a peak = the months that break the model
+    (e.g. an incentive change); a rising line = the market is changing.
+    """
+    keys = ["country", "target", "model", "config"]
+    main = forecasts[~forecasts["config"].str.contains(r"[+-]", regex=True)]
+    rows = []
+    for k, g in main.sort_values("date").groupby(keys, sort=False):
+        r = np.sqrt((g["error"] ** 2).rolling(window).mean())
+        rows.append(pd.DataFrame({**dict(zip(keys, k)), "date": g["date"].to_numpy(),
+                                  "rolling_rmse": r.to_numpy()}).dropna())
+    return pd.concat(rows, ignore_index=True)
 
 
 # ------------------------------------------------------------------------------
@@ -206,7 +342,7 @@ def test_vs_baseline(forecasts: pd.DataFrame) -> pd.DataFrame:
 
     The two sets of errors are paired month by month (same target, same
     forecast month). The models are not nested in the seasonal naive, so the
-    plain DM test applies. p < 0.05: significantly more accurate than the
+    plain DM test applies. dm_p < 0.05: significantly more accurate than the
     seasonal naive.
     """
     rows = []
@@ -216,7 +352,7 @@ def test_vs_baseline(forecasts: pd.DataFrame) -> pd.DataFrame:
         pair = mine.merge(ref[["date", "error"]], on="date", suffixes=("", "_ref"))
         stat, p = diebold_mariano(pair["error_ref"].to_numpy(), pair["error"].to_numpy())
         rows.append({"country": country, "target": target, "model": model, "config": config,
-                     "reference": "seasonal_naive", "n": len(pair), "dm_stat": stat, "p": p})
+                     "reference": "seasonal_naive", "n": len(pair), "dm_stat": stat, "dm_p": p})
     return pd.DataFrame(rows)
 
 
@@ -267,7 +403,7 @@ def nested_tests(forecasts: pd.DataFrame, alpha: float = 0.05) -> pd.DataFrame:
 # OUTPUT
 # ------------------------------------------------------------------------------
 def save_results(forecasts: pd.DataFrame, country: str, model_name: str) -> pd.DataFrame:
-    """Write forecasts_<model>, metrics_<model> and tests_<model> to <CC>/results/; return the metrics."""
+    """Write forecasts_, metrics_, tests_, rolling_ (and selection_) <model> to <CC>/results/; return the metrics."""
     out_dir = REPO_DIR / country / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
     forecasts = forecasts[FORECAST_COLS].sort_values(["target", "model", "config", "date"])
@@ -278,13 +414,14 @@ def save_results(forecasts: pd.DataFrame, country: str, model_name: str) -> pd.D
     forecasts.round({"y_true": 4, "y_pred": 4, "error": 4}).to_csv(out_dir / f"forecasts_{model_name}.csv", index=False)
 
     # Every model except the baseline itself is tested against the baseline;
-    # dm_stat and p are also added to the metrics, next to the errors.
+    # dm_stat and dm_p are also added to the metrics, next to the errors.
     if model_name != "baselines":
         tests = test_vs_baseline(forecasts)
         tests.round(4).to_csv(out_dir / f"tests_{model_name}.csv", index=False)
-        metrics = metrics.merge(tests[["country", "target", "model", "config", "dm_stat", "p"]],
+        metrics = metrics.merge(tests[["country", "target", "model", "config", "dm_stat", "dm_p"]],
                                 on=["country", "target", "model", "config"])
     metrics.round(4).to_csv(out_dir / f"metrics_{model_name}.csv", index=False)
+    rolling_rmse(forecasts).round({"rolling_rmse": 4}).to_csv(out_dir / f"rolling_{model_name}.csv", index=False)
     # Models run with the A+X / B-X configs: Clark-West test of each feature.
     if forecasts["config"].str.startswith("A+").any():
         nested_tests(forecasts).round(4).to_csv(out_dir / f"selection_{model_name}.csv", index=False)

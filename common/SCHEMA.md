@@ -190,6 +190,7 @@ series; the 0/1 incentive dummies change too rarely and are judged in the models
 | Granger causality, 1–6 lags (F-test) | `<country>_granger.csv` | does the feature's past improve the target's own AR model? |
 | Correlation matrix and VIF of the features | `<country>_feature_correlation.csv`, `<country>_vif.csv` | \|r\| > 0.8 or VIF > 10 = near-duplicates |
 | Summary | `<country>_pretests_summary.csv` | significant lags, strongest lag, best Granger result, `candidate` |
+| Noise of targets and features: classic std vs robust `sigma_mad` = 1.4826 × MAD and `sigma_iqr` = IQR / 1.349; excess kurtosis; month of the largest robust deviation; Ljung–Box at lags 6 and 12 | `<country>_noise.csv` (`series, n, std, sigma_mad, sigma_iqr, std_mad, kurtosis, peak_date, peak_z, ljungbox_p6, ljungbox_p12`) | `std_mad` ≈ 1 steady noise, > 1.5 variance from a few spikes; Ljung–Box p ≥ 0.05 = no autocorrelation to exploit (white noise) |
 
 p-values are corrected with Benjamini–Hochberg within each test. With about 77 training months the
 tests have low power: they select candidates, the models decide.
@@ -206,19 +207,23 @@ Every model script in `common/src/models/` uses the shared framework in `evaluat
 | Selection period | forecasts of the months up to `TRAIN_END = 2025-10`; the 12 months after it are the final hold-out test, untouched until the final forecasts |
 | Rolling origin, expanding window | for each origin T from 2022-06 to TRAIN_END − h, the model sees only the data up to T and forecasts T + h (h = 1: 40 forecasts per target) |
 | Scale | every forecast is stored and scored on the **share in levels** (percentage points), also when the model predicts a difference |
-| Metrics | MAE, RMSE, MASE = MAE / MAE of the seasonal naive on the same months (< 1 = better than last year's value) |
-| Tests | Diebold–Mariano with the Harvey–Leybourne–Newbold small-sample correction (non-nested models); Clark–West (nested models: A vs A+X, B−X vs B); both one-sided |
+| Metrics | MAE, RMSE, MASE = MAE / MAE of the seasonal naive on the same months (< 1 = better than last year's value); shape of the errors (RMSE/MAE, robust σ_MAD, std/σ_MAD); bias; R²_OOS against the random walk with drift; directional accuracy; rolling RMSE over 6 months |
+| Error sign | `error = y_pred − y_true`: > 0 = over-forecast (also for `bias`) |
+| Tests | Diebold–Mariano with the Harvey–Leybourne–Newbold small-sample correction (non-nested models); Clark–West (nested models: A vs A+X, B−X vs B, drift vs model for R²_OOS); both one-sided. Bias: two-sided t-test with Newey–West errors. Direction: one-sided Pesaran–Timmermann |
 
 **Files** (`<model>` = `baselines`, `lightgbm`, `mistral`, ...)
 
 | File | Columns |
 |---|---|
 | `forecasts_<model>.(parquet\|csv)` | `country, target, model, config, origin, date, horizon, y_true, y_pred, error` (one row per forecast; `error = y_pred − y_true`; `config` = feature set, e.g. `A`, `B`, `A+cost_ev_100km`, `B-cost_ev_100km`, `none` for the baselines) |
-| `metrics_<model>.csv` | `country, target, model, config, n, mae, rmse, mase` (+ `dm_stat, p` for every model except the baseline) |
-| `tests_<model>.csv` | `country, target, model, config, reference, n, dm_stat, p`: Diebold–Mariano against the seasonal naive (p < 0.05 = significantly better) |
+| `metrics_<model>.csv` | `country, target, model, config, n, mae, rmse, mase, rmse_mae, sigma_mad, std_mad, bias, bias_p, r2_oos, r2_oos_p, da, da_p` (+ `dm_stat, dm_p` for every model except the baseline). `rmse_mae` ≈ 1.25 for steady normal errors, > 1.5 = a few big misses dominate; `sigma_mad` = 1.4826 × median \|e − median(e)\| (robust spread); `std_mad` = std / sigma_mad; `bias` = mean error; `r2_oos` = 1 − SSE / SSE of y(T) + mean change up to T (> 0 = signal beyond the trend); `da` = % of months with the direction of y(T+1) − y(T) right. All definitions in `evaluation.compute_metrics` |
+| `tests_<model>.csv` | `country, target, model, config, reference, n, dm_stat, dm_p`: Diebold–Mariano against the seasonal naive (dm_p < 0.05 = significantly better) |
+| `rolling_<model>.csv` | `country, target, model, config, date, rolling_rmse`: RMSE of the last 6 forecasts up to `date`, main configs only (not A+X / B−X) |
 | `selection_<model>.csv` | `country, target, model, feature, mae_A, mae_A+X, mae_B-X, mae_B, cw_add_stat, cw_add_p, cw_remove_stat, cw_remove_p, cw_add_p_adj, cw_remove_p_adj, evidence`: Clark–West A vs A+X (does X help alone?) and B−X vs B (is X needed in B?); p-values corrected with Benjamini–Hochberg within each test; `evidence` = `both`, `alone`, `in_B` or `none` |
 | `mistral_answers.csv` | `target, config, origin, answer, fallback`: raw answer of every call; `fallback = True` when it could not be read and the last value was used |
-| `importance_lightgbm.csv` | `target, config, feature, gain_share`: share of the total gain of each input, mean over the 40 fits |
+| `importance_lightgbm.csv` | `target, config, feature, gain_share, gain_std, gain_cv, top3_share`: share of the total gain of each input over the 40 fits (mean, std, cv = std / mean, % of fits where it is in the top 3): a stable feature has a low `gain_cv` and a high `top3_share` |
+| `figures/*.png` | charts for the report, from `common/src/report/plots.py --country <CC>` (needs matplotlib), run after all models: `rolling_rmse.png` (6-month RMSE of every model, with the months where an incentive dummy changes), `forecasts.png` (observed share vs seasonal naive, LightGBM A, Mistral A), `noise.png` (std / σ_MAD of every stationary series), `importance_lightgbm.png` (top features of LightGBM B, mean ± std over the 40 fits) |
+| `coefficients_<model>.csv` (regression, to do) | `target, config, feature, coef_mean, coef_std, sign_flip_share`: the same stability check on the coefficients over the 40 fits |
 
 **Models** (one per family, decided with the project partner)
 

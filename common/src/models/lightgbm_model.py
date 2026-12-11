@@ -46,11 +46,16 @@ EVALUATION (evaluation.py)
 
 OUTPUTS (<CC>/results/)
     forecasts_lightgbm.(parquet|csv)  one row per forecast, config = A, B, A+X, B-X
-    metrics_lightgbm.csv              n, mae, rmse, mase, dm_stat, p
+    metrics_lightgbm.csv              mae, rmse, mase, error shape, bias, r2_oos, da,
+                                      dm_stat, dm_p (see evaluation.compute_metrics)
+    rolling_lightgbm.csv              RMSE over a moving 6-month window, configs A and B
     tests_lightgbm.csv                Diebold-Mariano against the seasonal naive
     selection_lightgbm.csv            Clark-West A vs A+X and B-X vs B, per feature
     importance_lightgbm.csv           share of the total gain of each feature in A
-                                      and B, mean over the 40 fits
+                                      and B over the 40 fits: mean, std, cv = std /
+                                      mean, top3_share = % of fits where it is among
+                                      the 3 most used (stability: a real relation
+                                      keeps a similar weight when months are added)
 """
 import argparse
 import re
@@ -160,15 +165,22 @@ def forecast_all(model_df: pd.DataFrame, shares: pd.DataFrame, country: str) -> 
                 if config not in ("A", "B"):
                     continue
                 gain = model.feature_importance(importance_type="gain")
+                share = gain / gain.sum() if gain.sum() > 0 else np.zeros(len(cols))
                 importances.append(pd.DataFrame({
-                    "target": target, "config": config, "feature": cols,
-                    "gain_share": gain / gain.sum() if gain.sum() > 0 else 0.0,
+                    "target": target, "config": config, "origin": origin, "feature": cols,
+                    "gain_share": share,
+                    # rank 1 = most used feature of this fit
+                    "top3": pd.Series(share).rank(ascending=False, method="first") <= 3,
                 }))
 
     importance = (pd.concat(importances)
-                  .groupby(["target", "config", "feature"], sort=False)["gain_share"].mean()
-                  .reset_index()
-                  .sort_values(["target", "config", "gain_share"], ascending=[True, True, False]))
+                  .groupby(["target", "config", "feature"], sort=False)
+                  .agg(gain_share=("gain_share", "mean"), gain_std=("gain_share", "std"),
+                       top3_share=("top3", "mean"))
+                  .reset_index())
+    importance.insert(5, "gain_cv", importance["gain_std"] / importance["gain_share"])
+    importance["top3_share"] *= 100
+    importance = importance.sort_values(["target", "config", "gain_share"], ascending=[True, True, False])
     return pd.DataFrame(rows), importance
 
 

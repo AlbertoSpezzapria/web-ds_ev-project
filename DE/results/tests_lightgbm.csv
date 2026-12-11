@@ -1,4 +1,4 @@
-country,target,model,config,reference,n,dm_stat,p
+country,target,model,config,reference,n,dm_stat,dm_p
 DE,bev_share,lightgbm,A,seasonal_naive,40,0.479,0.3173
 DE,bev_share,lightgbm,A+charging_points_per_100k,seasonal_naive,40,0.1934,0.4238
 DE,bev_share,lightgbm,A+cost_diesel_100km,seasonal_naive,40,0.0398,0.4842

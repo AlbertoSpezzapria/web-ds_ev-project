@@ -45,6 +45,34 @@ falso positivo per caso. BH ordina i p-value e tiene quelli con p_(k) ≤ k·α/
 controllano la probabilità anche di un solo falso positivo e con 40 previsioni non lascerebbero
 passare nulla. Si applica sia ai pre-test sia a `selection_<modello>.csv`.
 
+**Forma degli errori.** RMSE/MAE ≈ 1,25 per errori normali regolari; > 1,5 = pochi mesi
+anomali dominano. σ_MAD = 1,4826 × mediana(|e − mediana(e)|) misura il rumore di fondo
+ignorando i picchi; std/σ_MAD ≫ 1 = la varianza viene da pochi mesi.
+
+**Bias.** Media dell'errore (ŷ − y, > 0 = sovrastima), test t con errori Newey–West (gli
+errori mensili sono autocorrelati, il t-test semplice sottostima l'incertezza).
+
+**R²_OOS (Campbell–Thompson).** 1 − SSE modello / SSE del random walk con drift
+(y(T) + variazione media fino a T, ricalcolata a ogni origine). > 0 = il modello trova
+segnale oltre il trend medio. Testato con Clark–West (il drift è annidato nei modelli).
+Sulla quota in livello con la media storica non avrebbe senso: le quote crescono.
+
+**Directional accuracy e Pesaran–Timmermann.** % di mesi in cui il segno di y(T+1) − y(T) è
+giusto. Non va confrontata con il 50%: se la quota sale nel 65% dei mesi, "sale sempre" fa
+65%. Pesaran–Timmermann confronta con la percentuale attesa per caso dati i segni osservati.
+
+**Rolling RMSE (6 mesi).** RMSE delle ultime 6 previsioni, mese per mese: mostra quando il
+modello sbaglia (linea piatta = errori regolari, picco = evento, salita = cambio di regime).
+Finestre sovrapposte: è descrittivo, non un test.
+
+**Stabilità delle importanze / dei coefficienti.** Sui 40 riaddestramenti: media, deviazione
+standard, CV e % di volte tra le prime 3 (LightGBM); per la regressione % di cambi di segno.
+Una relazione reale mantiene un peso simile quando si aggiungono mesi.
+
+**Rumore delle serie (σ contro σ_MAD e σ_IQR) e Ljung–Box.** Stessa logica della forma
+degli errori, applicata alle serie stazionarie prima dei modelli. Ljung–Box non significativo
+= la serie è rumore bianco: nessuna autocorrelazione da sfruttare.
+
 ## Idee non ancora fatte (se c'è tempo)
 
 - Errori nei mesi di cambio incentivo riportati a parte (DE: 2023-01, 2024-01, 2026-01).

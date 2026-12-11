@@ -1,4 +1,4 @@
-country,target,model,config,n,mae,rmse,mase
-DE,bev_share,seasonal_naive,none,40,4.6963,6.0124,1.0
-DE,hev_share,seasonal_naive,none,40,3.5775,4.4055,1.0
-DE,phev_share,seasonal_naive,none,40,3.7198,4.8279,1.0
+country,target,model,config,n,mae,rmse,mase,rmse_mae,sigma_mad,std_mad,bias,bias_p,r2_oos,r2_oos_p,da,da_p
+DE,bev_share,seasonal_naive,none,40,4.6963,6.0124,1.0,1.2803,5.3151,1.1359,-0.7798,0.5598,-0.0123,0.0538,60.0,0.0603
+DE,hev_share,seasonal_naive,none,40,3.5775,4.4055,1.0,1.2314,3.069,0.9592,-3.3105,0.0,-2.8417,0.0321,60.0,0.0106
+DE,phev_share,seasonal_naive,none,40,3.7198,4.8279,1.0,1.2979,4.8407,1.0022,0.5998,0.6412,-1.6063,0.1733,47.5,0.4445
