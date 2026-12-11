@@ -167,9 +167,12 @@ calendar are not tested and stay as they are. The column name records the transf
 `<col>_level`, `<col>_diff1`, `<col>_diff2`. Each country writes its choices to
 `<country>_stationarity_report.csv`, so the order can differ between countries.
 
-**Lags.** Every feature enters with lags 1, 2 and 3 months (`<name>_lag1..3`). The transformed
-targets are also kept at lag 0: they are the values to predict (y), never inputs. `month_sin` and
-`month_cos` are kept at lag 0 only. The first rows, where a difference or a lag is missing, are
+**Lags.** Every continuous feature (targets, running costs, infrastructure) enters with lags 1, 2
+and 3 months (`<name>_lag1..3`). The transformed targets are also kept at lag 0: they are the values
+to predict (y), never inputs. `month_sin`, `month_cos` and the four incentive dummies are kept at
+lag 0 only, with no lags: the calendar and whether a grant is in force (or announced) in the
+forecast month are known when the forecast is made, and the lags of a 0/1 step only repeat the same
+few events. The first rows, where a difference or a lag is missing, are
 dropped.
 
 The same series before the lags are saved as `<country>_stationary_series`: they are the input of
@@ -222,7 +225,7 @@ Every model script in `common/src/models/` uses the shared framework in `evaluat
 | Family | Script | Configs | Forecast |
 |---|---|---|---|
 | Baseline | `baselines.py` (run first: reference of the MASE and of the DM test) | `none` | `seasonal_naive`: y(T + 1) = y(T − 11) |
-| Trees | `lightgbm_model.py` | `A` = lags 1–3 of the target + `month_sin/cos`; `B` = A + lags 1–3 of every exogenous feature (other targets excluded); `A+X` / `B-X` for each exogenous feature X (all its lags; features constant over the sample, e.g. the DE HEV grant dummy, are left out) | predicts the stationary target, turned back into levels; fixed hyperparameters, refitted at each origin |
+| Trees | `lightgbm_model.py` | `A` = lags 1–3 of the target + `month_sin/cos`; `B` = A + every exogenous feature (lags 1–3 of costs and charging points, dummies at lag 0; other targets excluded); `A+X` / `B-X` for each exogenous feature X (all its columns; features constant over the sample, e.g. the DE HEV grant dummy, are left out) | predicts the stationary target, turned back into levels; fixed hyperparameters, refitted at each origin |
 | LLM | `mistral_model.py` (Mistral 7B, local via Ollama) | `A` = the target series + month of the year; `B` = A + running costs, charging points, incentive and announced dummies, all in levels | anonymised prompt (no country, names or years; series rescaled so the max is 10), the table of months up to T, JSON answer; temperature 0, fixed seed, answers cached in `results/cache/` |
 
 ## Assumptions

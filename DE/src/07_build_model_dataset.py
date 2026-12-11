@@ -42,10 +42,14 @@ Steps
    Output names: <col>_level (d = 0), <col>_diff1, <col>_diff2.
 
 3. LAGS
-   Every feature gets the lags 1, 2 and 3 months (<name>_lag1..3).
+   Every continuous feature gets the lags 1, 2 and 3 months (<name>_lag1..3).
    The targets are also kept at lag 0 (same month): that is the value to
    predict (y), never an input. month_sin/cos are kept at lag 0 only: the
    calendar is known in advance.
+   The incentive dummies are kept at lag 0 only, with no lags: whether a
+   grant is in force (or announced) in the forecast month is known when the
+   forecast is made, like the calendar, and the lags of a 0/1 step add only
+   copies of the same few events.
    The first rows, where a difference or a lag is missing, are dropped.
 """
 import warnings
@@ -62,7 +66,7 @@ ALPHA = 0.05              # significance level of both tests
 MAX_DIFF = 2              # never difference more than twice
 MAX_DIFF_TARGETS = 1      # targets: at most once (see step 2 of the docstring)
 TRAIN_END = "2025-10-01"  # last month used to choose the transformation
-                          # (hold-out test: 2025-11 to 2026-10, see MODELING_PLAN.md)
+                          # (hold-out test: 2025-11 to 2026-10, see common/SCHEMA.md)
 LAGS = [1, 2, 3]          # months
 
 TARGETS = ["bev_share", "phev_share", "hev_share"]
@@ -156,13 +160,14 @@ def make_stationary(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def add_lags(stat: pd.DataFrame, calendar: pd.DataFrame) -> pd.DataFrame:
-    """Targets at lag 0 (y) + lags 1..3 of every feature + month_sin/cos."""
-    features = [c for c in stat.columns if c != "date"]
+    """Targets at lag 0 (y) + lags 1..3 of every continuous feature + dummies at lag 0 + month_sin/cos."""
+    features = [c for c in stat.columns if c not in ["date"] + UNTESTED]
     target_cols = [c for c in features if any(c.startswith(t + "_") for t in TARGETS)]
 
     blocks = {"date": stat["date"]}
     blocks.update({col: stat[col] for col in target_cols})  # y, lag 0
     blocks.update({f"{col}_lag{k}": stat[col].shift(k) for col in features for k in LAGS})
+    blocks.update({col: stat[col] for col in UNTESTED})      # dummies, lag 0 only
     out = pd.DataFrame(blocks)
     out = out.merge(calendar, on="date")
 

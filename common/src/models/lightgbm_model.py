@@ -18,17 +18,18 @@ INPUT
     <CC>/processed/<prefix>_model_dataset.parquet
         y      = the target in its stationary form, same month
                  (bev_share_diff1, phev_share_diff1, ...)
-        inputs = lags 1-3 of every feature, month_sin/cos
+        inputs = lags 1-3 of every continuous feature, incentive dummies at
+                 lag 0 (known in advance), month_sin/cos
     <CC>/interim/**/<prefix>_ev_monthly.parquet (shares in levels, to rebuild the level)
 
 FEATURE SETS (config)
     A   history only: lags 1-3 of the target itself + month_sin/cos
-    B   A + lags 1-3 of every exogenous feature (running costs, charging
-        points, incentive dummies, announced dummy)
-    A+X A + the lags of ONE exogenous feature X (one config per feature)
-    B-X B without the lags of feature X
-    X is a feature with all its lags (e.g. cost_ev_100km = its lags 1-3), named
-    without the transformation suffix. The lags of the OTHER targets are not
+    B   A + every exogenous feature: lags 1-3 of running costs and charging
+        points, incentive and announced dummies at lag 0
+    A+X A + ONE exogenous feature X (one config per feature)
+    B-X B without feature X
+    X is a feature with all its columns (e.g. cost_ev_100km = its lags 1-3, a
+    dummy = its single lag-0 column), named without the transformation suffix. The lags of the OTHER targets are not
     used (OTHER_TARGETS_IN_B = False): B - A then measures only the exogenous
     factors. month_sin/cos are in every config: the calendar is part of the history.
     A+X and B-X are compared with A and B by the Clark-West test
@@ -89,12 +90,15 @@ PARAMS = {
 # FEATURE SETS
 # ------------------------------------------------------------------------------
 def feature_groups(model_df: pd.DataFrame) -> dict[str, list[str]]:
-    """Lag columns grouped by feature: {"cost_ev_100km_diff1": [..._lag1, _lag2, _lag3], ...}."""
+    """Input columns grouped by feature: {"cost_ev_100km_diff1": [..._lag1, _lag2, _lag3],
+    "incentive_bev_dummy": ["incentive_bev_dummy"], ...}."""
     groups = {}
     for col in model_df.columns:
         match = re.fullmatch(r"(.+)_lag\d+", col)
         if match:
             groups.setdefault(match.group(1), []).append(col)
+        elif col.endswith("_dummy"):  # dummies: lag 0 only, one column
+            groups[col] = [col]
     return groups
 
 
