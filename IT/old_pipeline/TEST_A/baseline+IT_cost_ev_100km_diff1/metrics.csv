@@ -1,0 +1,2 @@
+model,target,n_features,features,n_train_init,n_test_predictions,rmse,mae
+baseline+IT_cost_ev_100km_diff1,IT_bev_share_diff1,6,IT_bev_share_diff1_lag1;IT_bev_share_diff1_lag2;IT_bev_share_diff1_lag3;IT_cost_ev_100km_diff1_lag1;IT_cost_ev_100km_diff1_lag2;IT_cost_ev_100km_diff1_lag3,67,22,1.9985876801635907,1.1241703643762415

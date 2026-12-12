@@ -1,0 +1,4 @@
+target,ar_order_p,target_lags_included,mean_val_rmse,is_winner
+IT_bev_share_diff1,1,IT_bev_share_diff1_lag1,1.645816227377669,False
+IT_bev_share_diff1,2,IT_bev_share_diff1_lag1;IT_bev_share_diff1_lag2,1.6392462375552566,True
+IT_bev_share_diff1,3,IT_bev_share_diff1_lag1;IT_bev_share_diff1_lag2;IT_bev_share_diff1_lag3,1.6414458288829032,False

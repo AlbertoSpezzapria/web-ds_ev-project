@@ -1,0 +1,2 @@
+model,target,n_features,features,n_train_init,n_test_predictions,rmse,mae
+baseline+IT_incentive_announced_bev,IT_bev_share_diff1,4,IT_bev_share_diff1_lag1;IT_bev_share_diff1_lag2;IT_bev_share_diff1_lag3;IT_incentive_announced_bev,67,22,2.018578942722149,1.0994870725521066

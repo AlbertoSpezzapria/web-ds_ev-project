@@ -1,0 +1,14 @@
+feature,esito_test_diebold_mariano_test_A,esito_test_diebold_mariano_test_B,interpretazione_economica_statistica,esito_finale,p_value_mse_test_A,p_value_mae_test_A,p_value_mse_test_B,p_value_mae_test_B
+IT_charging_points_per_100k_diff2,"Non significativo (p >= 0.05) [p_mse=0.9311, p_mae=0.8326]","Non significativo (p >= 0.05) [p_mse=0.4527, p_mae=0.0612]",Variabile irrilevante,Scarta,0.931077,0.832575,0.452734,0.061216
+IT_incentive_announced_phev,"Non significativo (p >= 0.05) [p_mse=0.7013, p_mae=0.2877]","Non significativo (p >= 0.05) [p_mse=0.1449, p_mae=0.0639]",Variabile irrilevante,Scarta,0.701322,0.287706,0.144859,0.063862
+IT_incentive_amount_bev,"Non significativo (p >= 0.05) [p_mse=0.0965, p_mae=0.4446]","Non significativo (p >= 0.05) [p_mse=0.0830, p_mae=0.4041]",Variabile irrilevante,Scarta,0.096461,0.444567,0.083,0.40408
+IT_incentive_amount_hev,"Non significativo (p >= 0.05) [p_mse=0.4310, p_mae=0.1441]","Non significativo (p >= 0.05) [p_mse=0.9160, p_mae=0.7187]",Variabile irrilevante,Scarta,0.430972,0.144096,0.916044,0.718664
+IT_cost_petrol_100km_diff1,"Non significativo (p >= 0.05) [p_mse=0.6434, p_mae=0.2646]","Non significativo (p >= 0.05) [p_mse=1.0000, p_mae=1.0000]",Variabile irrilevante,Scarta,0.64345,0.264613,1.0,1.0
+IT_incentive_announced_hev,"Non significativo (p >= 0.05) [p_mse=0.6314, p_mae=0.2785]","Non significativo (p >= 0.05) [p_mse=0.8544, p_mae=0.8835]",Variabile irrilevante,Scarta,0.631429,0.278538,0.8544,0.883452
+IT_cost_ev_100km_diff1,"Non significativo (p >= 0.05) [p_mse=0.5024, p_mae=0.3374]","Non significativo (p >= 0.05) [p_mse=0.2801, p_mae=0.3005]",Variabile irrilevante,Scarta,0.502381,0.337368,0.280071,0.300491
+IT_incentive_announced_bev,"Non significativo (p >= 0.05) [p_mse=0.7037, p_mae=0.2919]","Non significativo (p >= 0.05) [p_mse=0.7925, p_mae=0.3085]",Variabile irrilevante,Scarta,0.703701,0.29191,0.792478,0.308505
+IT_cost_diesel_100km_diff1,"Non significativo (p >= 0.05) [p_mse=0.7219, p_mae=0.3125]","Non significativo (p >= 0.05) [p_mse=1.0000, p_mae=1.0000]",Variabile irrilevante,Scarta,0.721901,0.312523,1.0,1.0
+IT_incentive_amount_phev,"Non significativo (p >= 0.05) [p_mse=0.8155, p_mae=0.3376]","Non significativo (p >= 0.05) [p_mse=0.9448, p_mae=0.8664]",Variabile irrilevante,Scarta,0.815484,0.337591,0.944753,0.866359
+IT_hev_share_diff1_lags,"Non significativo (p >= 0.05) [p_mse=0.9596, p_mae=0.8857]","Non significativo (p >= 0.05) [p_mse=0.3522, p_mae=0.7021]",Variabile irrilevante,Scarta,0.959578,0.885689,0.35217,0.702102
+seasonality_month,"Non significativo (p >= 0.05) [p_mse=0.7884, p_mae=0.3721]","Non significativo (p >= 0.05) [p_mse=0.8944, p_mae=0.9300]",Variabile irrilevante,Scarta,0.788411,0.372079,0.894442,0.929988
+IT_phev_share_diff1_lags,"Non significativo (p >= 0.05) [p_mse=0.9339, p_mae=0.7026]","Non significativo (p >= 0.05) [p_mse=0.9507, p_mae=0.8978]",Variabile irrilevante,Scarta,0.933911,0.702644,0.950694,0.897801

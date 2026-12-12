@@ -1,0 +1,2 @@
+model,target,n_features,features,n_train_init,n_test_predictions,rmse,mae
+baseline+IT_hev_share_diff1_lags,IT_bev_share_diff1,6,IT_bev_share_diff1_lag1;IT_bev_share_diff1_lag2;IT_bev_share_diff1_lag3;IT_hev_share_diff1_lag1;IT_hev_share_diff1_lag2;IT_hev_share_diff1_lag3,67,22,2.0638358822255447,1.2241754736080817

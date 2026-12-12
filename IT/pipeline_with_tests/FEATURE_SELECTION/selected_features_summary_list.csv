@@ -1,0 +1,4 @@
+target,n_feature_utili,feature_utili_e_natura
+IT_bev_share_diff1,4,IT_incentive_amount_bev (lineare); IT_incentive_amount_phev (lineare); IT_cost_ev_100km_diff1 (lineare e non lineare); IT_hev_share_diff1 (lineare e non lineare)
+IT_hev_share_diff1,4,IT_charging_points_per_100k_diff2 (lineare); IT_incentive_amount_bev (lineare); IT_cost_ev_100km_diff1 (lineare e non lineare); seasonality_month (non lineare)
+IT_phev_share_diff1,4,IT_charging_points_per_100k_diff2 (lineare); IT_hev_share_diff1 (lineare); IT_incentive_announced_bev (lineare); IT_incentive_announced_phev (lineare e non lineare)

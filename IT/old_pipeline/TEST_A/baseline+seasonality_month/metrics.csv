@@ -1,0 +1,2 @@
+model,target,n_features,features,n_train_init,n_test_predictions,rmse,mae
+baseline+seasonality_month,IT_bev_share_diff1,5,IT_bev_share_diff1_lag1;IT_bev_share_diff1_lag2;IT_bev_share_diff1_lag3;month_sin;month_cos,67,22,2.030762393004121,1.1168289977998695

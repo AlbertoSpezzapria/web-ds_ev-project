@@ -1,0 +1,4 @@
+target,IT_bev_share_diff1,IT_charging_points_per_100k_diff2,IT_cost_diesel_100km_diff1,IT_cost_ev_100km_diff1,IT_cost_petrol_100km_diff1,IT_hev_share_diff1,IT_incentive_amount_bev,IT_incentive_amount_hev,IT_incentive_amount_phev,IT_incentive_announced_bev,IT_incentive_announced_hev,IT_incentive_announced_phev,IT_phev_share_diff1,seasonality_month
+IT_bev_share_diff1,N/A (target),non utile,non utile,lineare e non lineare,non utile,lineare e non lineare,lineare,non utile,lineare,non utile,non utile,non utile,non utile,non utile
+IT_hev_share_diff1,non utile,lineare,non utile,lineare e non lineare,non utile,N/A (target),lineare,non utile,non utile,non utile,non utile,non utile,non utile,non lineare
+IT_phev_share_diff1,non utile,lineare,non utile,non utile,non utile,lineare,non utile,non utile,non utile,lineare,non utile,lineare e non lineare,N/A (target),non utile
