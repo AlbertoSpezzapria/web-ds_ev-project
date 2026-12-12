@@ -1,0 +1,4 @@
+country,target,model,config,n,mae,rmse,mase,rmse_mae,sigma_mad,std_mad,bias,bias_p,r2_oos,r2_oos_p,da,da_p
+IT,bev_share,seasonal_naive,none,52,1.7696,2.2705,1.0,1.283,2.0089,1.073,-0.7731,0.0994,-0.3215,0.0028,69.2308,0.0007
+IT,hev_share,seasonal_naive,none,52,3.806,4.257,1.0,1.1185,2.1201,1.0709,-3.6148,0.0,-2.2192,0.0003,61.5385,0.0153
+IT,phev_share,seasonal_naive,none,52,2.0181,2.6004,1.0,1.2886,1.8829,1.2756,-1.0508,0.1,-12.5291,0.7953,48.0769,0.6104

@@ -1,5 +1,5 @@
 ,cost_petrol_100km_diff1,cost_diesel_100km_diff1,cost_ev_100km_diff1,charging_points_per_100k_diff2
-cost_petrol_100km_diff1,1.0,0.829,0.277,-0.086
-cost_diesel_100km_diff1,0.829,1.0,0.219,-0.093
-cost_ev_100km_diff1,0.277,0.219,1.0,0.091
-charging_points_per_100k_diff2,-0.086,-0.093,0.091,1.0
+cost_petrol_100km_diff1,1.0,0.879,0.184,0.015
+cost_diesel_100km_diff1,0.879,1.0,0.123,0.028
+cost_ev_100km_diff1,0.184,0.123,1.0,0.05
+charging_points_per_100k_diff2,0.015,0.028,0.05,1.0

@@ -5,7 +5,10 @@ Run after 06_build_dataset.py (from the repository root):
     .venv/bin/python DE/src/07_build_model_dataset.py
 
 Input:  DE/processed/germany_dataset.parquet (all the features, in levels)
+        DE/raw_data/incentives/incentive_events_DE.csv (incentive regimes)
 Output: DE/processed/germany_model_dataset.(parquet|csv)
+        DE/processed/germany_features_levels.(parquet|csv): the selected
+            features in levels (input of the Mistral prompts)
         DE/processed/germany_stationarity_report.csv
         DE/processed/germany_stationary_series.(parquet|csv): the stationary
             series before the lags (one column per feature, same month),
@@ -17,26 +20,40 @@ Steps
    Running costs:   cost per 100 km of a petrol car, a diesel car and an
                     electric car (cost_petrol/diesel/ev_100km)
    Infrastructure:  charging_points_per_100k
-   Incentives:      four 0/1 dummies: one per car type, 1 when a public grant
-                    for that type is in force (amount > 0), and
-                    incentive_announced_dummy
+   Incentives:      per car type (bev, phev, hev), the same format as the
+                    Italian pipeline (IT/src/07_dataset_aggregation.py):
+                    incentive_amount_<type>    highest public grant (EUR) in
+                                               force on any day of the month
+                    incentive_announced_<type> 1 when, for at least half of the
+                                               month's days, a regime that pays a
+                                               grant for that type is announced
+                                               but not in force yet
    Seasonality:     month_sin, month_cos
 
 2. STATIONARITY (same rule as the Italian pipeline)
    A series is stationary when the ADF test rejects a unit root (p < ALPHA)
    AND the KPSS test does not reject stationarity (p >= ALPHA). If it is not,
    it is differenced (value - value of the previous month) and tested again,
-   up to MAX_DIFF times. The tests use only the months up to TRAIN_END, so the
-   choice of the transformation does not look at the test period.
-   Not tested, kept as 0/1: the incentive dummies. Not tested either:
+   up to MAX_DIFF times. The tests use all the months (decided with the
+   partner: no hold-out period, every month is used).
+   EXCEPTION FOR THE TARGETS: they are differenced at most once
+   (MAX_DIFF_TARGETS). The tests asked for a 2nd difference of bev_share,
+   because the break of January 2024 (end of the Umweltbonus) looks like a
+   unit root to them. But a 2nd difference over-differences the share
+   (autocorrelation at lag 1 of -0.63) and makes the models extrapolate the
+   last jump: after the incentive shocks the forecasts missed by 26 points.
+   With the 1st difference, "no change predicted" means "same share as last
+   month", a sound starting point. The report keeps the test results and
+   marks the capped series.
+   Not tested, kept in levels: the incentive features (amounts and 0/1 dummies). Not tested either:
    month_sin/cos (deterministic).
    Output names: <col>_level (d = 0), <col>_diff1, <col>_diff2.
 
 3. LAGS
-   Every feature gets the lags 1, 2 and 3 months (<name>_lag1..3).
-   The targets are also kept at lag 0 (same month): that is the value to
-   predict (y), never an input. month_sin/cos are kept at lag 0 only: the
-   calendar is known in advance.
+   Every feature, incentives included, gets the lags 1, 2 and 3 months
+   (<name>_lag1..3), as in the Italian dataset. The targets are also kept at
+   lag 0 (same month): that is the value to predict (y), never an input.
+   month_sin/cos are kept at lag 0 only: the calendar is known in advance.
    The first rows, where a difference or a lag is missing, are dropped.
 """
 import warnings
@@ -51,8 +68,8 @@ from statsmodels.tsa.stattools import adfuller, kpss
 # ------------------------------------------------------------------------------
 ALPHA = 0.05              # significance level of both tests
 MAX_DIFF = 2              # never difference more than twice
-TRAIN_END = "2025-10-01"  # last month used to choose the transformation
-                          # (hold-out test: 2025-11 to 2026-10, see MODELING_PLAN.md)
+MAX_DIFF_TARGETS = 1      # targets: at most once (see step 2 of the docstring)
+LAST_MONTH = "2026-10-01"  # last month of data; the tests use every month
 LAGS = [1, 2, 3]          # months
 
 TARGETS = ["bev_share", "phev_share", "hev_share"]
@@ -61,15 +78,11 @@ TESTED = TARGETS + [
     "cost_petrol_100km", "cost_diesel_100km", "cost_ev_100km",
     "charging_points_per_100k",
 ]
-# Incentive dummies: 1 when a public grant for that car type is in force.
-# They are built from these amount columns (see load_features).
-INCENTIVE_DUMMIES = {
-    "incentive_bev_dummy": "incentive_amount_bev_eur",
-    "incentive_phev_dummy": "incentive_amount_phev_eur",
-    "incentive_hev_dummy": "incentive_amount_hev_eur",
-}
-# 0/1 events: kept as they are, not tested.
-UNTESTED = list(INCENTIVE_DUMMIES) + ["incentive_announced_dummy"]
+# Incentive features per car type (see incentive_features): not tested.
+CAR_TYPES = ["bev", "phev", "hev"]
+UNTESTED = ([f"incentive_amount_{t}" for t in CAR_TYPES]
+            + [f"incentive_announced_{t}" for t in CAR_TYPES])
+MIN_DAYS_SHARE = 0.5      # announced dummy: share of the month's days
 CALENDAR = ["month_sin", "month_cos"]
 
 # ------------------------------------------------------------------------------
@@ -78,6 +91,40 @@ CALENDAR = ["month_sin", "month_cos"]
 BASE_DIR = Path(__file__).resolve().parent.parent  # .../DE
 PROCESSED_DIR = BASE_DIR / "processed"
 INPUT_FILE = PROCESSED_DIR / "germany_dataset.parquet"
+EVENTS_FILE = BASE_DIR / "raw_data" / "incentives" / "incentive_events_DE.csv"
+EVENT_DATES = ["announced_date", "active_from", "active_to", "application_open_date"]
+
+
+def incentive_features(months: pd.Series) -> pd.DataFrame:
+    """Incentive amounts and announced dummies per car type, built as in IT/src/07_dataset_aggregation.py.
+
+    incentive_amount_<type>     highest public grant (EUR) for that type in force
+                                on any day of the month (0 if none)
+    incentive_announced_<type>  1 when, for at least MIN_DAYS_SHARE of the month's
+                                days, a regime that pays a grant for that type is
+                                announced but not in force yet
+    """
+    reg = pd.read_csv(EVENTS_FILE, parse_dates=EVENT_DATES)
+    last_day = months.max() + pd.offsets.MonthEnd(0)
+    reg["active_to"] = reg["active_to"].fillna(last_day)  # still in force
+    days = pd.date_range(months.min(), last_day, freq="D")
+    month_of_day = days.to_period("M").to_timestamp()
+
+    out = pd.DataFrame({"date": months.to_numpy()})
+    for car in CAR_TYPES:
+        amount = pd.Series(0.0, index=days)
+        announced = pd.Series(False, index=days)
+        for _, r in reg.iterrows():
+            value = float(r[f"{car}_public_max_eur"]) if pd.notna(r[f"{car}_public_max_eur"]) else 0.0
+            active = (days >= r["active_from"]) & (days <= r["active_to"])
+            amount[active] = amount[active].clip(lower=value)
+            if value > 0 and pd.notna(r["announced_date"]):
+                announced |= (days >= r["announced_date"]) & (days < r["active_from"])
+        out[f"incentive_amount_{car}"] = (amount.groupby(month_of_day).max()
+                                          .reindex(months).astype("int64").to_numpy())
+        out[f"incentive_announced_{car}"] = ((announced.groupby(month_of_day).mean() >= MIN_DAYS_SHARE)
+                                             .reindex(months).astype("int64").to_numpy())
+    return out
 
 
 def load_features() -> pd.DataFrame:
@@ -85,11 +132,7 @@ def load_features() -> pd.DataFrame:
     if not INPUT_FILE.exists():
         raise FileNotFoundError(f"{INPUT_FILE} not found: run 06_build_dataset.py first")
     df = pd.read_parquet(INPUT_FILE).sort_values("date").reset_index(drop=True)
-
-    # Incentive dummies: only whether a grant exists, not how big it is.
-    for dummy, amount in INCENTIVE_DUMMIES.items():
-        df[dummy] = (df[amount] > 0).astype("int64")
-
+    df = df.merge(incentive_features(df["date"]), on="date")
     return df[["date"] + TESTED + UNTESTED + CALENDAR]
 
 
@@ -107,7 +150,7 @@ def stationarity_tests(series: pd.Series) -> tuple[float, float, bool]:
 
 def make_stationary(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Difference each tested feature until it passes both tests; return data and report."""
-    train = df["date"] <= pd.Timestamp(TRAIN_END)
+    train = df["date"] <= pd.Timestamp(LAST_MONTH)
     out = df[["date"]].copy()
     report = []
 
@@ -115,8 +158,9 @@ def make_stationary(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         series = df[col].astype(float)
         adf_0, kpss_0, ok = stationarity_tests(series[train])
         adf_p, kpss_p, d = adf_0, kpss_0, 0
+        max_d = MAX_DIFF_TARGETS if col in TARGETS else MAX_DIFF
         # Difference once more while the series fails the tests.
-        while not ok and d < MAX_DIFF:
+        while not ok and d < max_d:
             series = series.diff()
             d += 1
             adf_p, kpss_p, ok = stationarity_tests(series[train])
@@ -130,15 +174,17 @@ def make_stationary(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
             # False = still not stationary after MAX_DIFF differences
             # (usually a structural break): to be checked by hand.
             "stationary": ok,
+            # The tests would difference again, but the cap stops them.
+            "capped": (not ok) and d == max_d and max_d < MAX_DIFF,
         })
 
     for col in UNTESTED:
         out[col] = df[col]
         report.append({"feature": col, "output_column": col, "diff_order": 0,
-                       "stationary": "not tested (0/1 dummy)"})
+                       "stationary": "not tested (incentive)"})
 
     report = pd.DataFrame(report)
-    report.insert(0, "train_end", TRAIN_END)
+    report.insert(0, "last_month", LAST_MONTH)
     return out, report
 
 
@@ -166,12 +212,14 @@ if __name__ == "__main__":
     model_df.to_parquet(PROCESSED_DIR / "germany_model_dataset.parquet", index=False)
     model_df.to_csv(PROCESSED_DIR / "germany_model_dataset.csv", index=False)
     report.to_csv(PROCESSED_DIR / "germany_stationarity_report.csv", index=False)
+    levels.drop(columns=CALENDAR).to_parquet(PROCESSED_DIR / "germany_features_levels.parquet", index=False)
+    levels.drop(columns=CALENDAR).to_csv(PROCESSED_DIR / "germany_features_levels.csv", index=False)
     # The same series before the lags: the cross-correlation tests look for
     # the useful lags themselves. The first rows (NaN from differencing) are kept.
     stationary.to_parquet(PROCESSED_DIR / "germany_stationary_series.parquet", index=False)
     stationary.to_csv(PROCESSED_DIR / "germany_stationary_series.csv", index=False)
 
-    print(report.drop(columns="train_end").to_string(index=False))
+    print(report.drop(columns="last_month").to_string(index=False))
     print(f"\n{len(model_df)} months ({model_df['date'].min():%Y-%m} to {model_df['date'].max():%Y-%m}), "
           f"{model_df.shape[1]} columns")
     print(list(model_df.columns))

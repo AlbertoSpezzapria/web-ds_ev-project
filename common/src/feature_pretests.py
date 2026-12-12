@@ -9,8 +9,8 @@ INPUT
     already stationary (levels or differences), BEFORE the lags. The tests
     themselves look for the useful lags.
 
-ONLY THE TRAINING MONTHS (up to --train-end) are used, so the choice of the
-features does not look at the final test period.
+ALL THE MONTHS (up to --train-end, by default the last month) are used:
+decided with the partner, there is no hold-out period.
 
 TESTS (targets = bev/phev/hev share; features = the continuous series)
 1. Cross-correlation after PRE-WHITENING (Box-Jenkins)
@@ -29,17 +29,27 @@ TESTS (targets = bev/phev/hev share; features = the continuous series)
    Correlation matrix and VIF (variance inflation factor). Near-duplicates
    (|r| > 0.8 or VIF > 10) should be kept as one feature or tested as a group.
 
+4. Noise of each series (targets and continuous features)
+   Classic standard deviation (sigma) against two robust ones that ignore the
+   few extreme months: sigma_mad = 1.4826 x median |x - median(x)| and
+   sigma_iqr = IQR / 1.349 (both equal sigma for normal data).
+   sigma / sigma_mad ~ 1: steady noise; >> 1 (> 1.5): the variance comes from a
+   few spikes (e.g. an incentive change), reported with the month of the
+   largest robust deviation. Excess kurtosis > 0: fatter tails than normal.
+   Ljung-Box (lags 6 and 12): is the series white noise (p >= 0.05), i.e.
+   without autocorrelation a model could use?
+
 MULTIPLE TESTING
    Many tests are run at once (targets x features x lags): at the 5% level some
    come out significant by chance. All p-values of a test family are corrected
    with Benjamini-Hochberg (false discovery rate); "significant" uses the
    corrected p-value.
 
-NOT TESTED HERE: the 0/1 incentive dummies. They change only a few times
-(Germany: twice in 8 years), so a correlation would rest on 2 events. They are
-judged in the models (add/remove one feature with the Diebold-Mariano test).
+NOT TESTED HERE: the incentive features (amounts and announced dummies per car
+type). They change only a few times, so a correlation would rest on a handful
+of events. They are judged in the models (add/remove one feature, Clark-West).
 
-With about 77 training months these tests have low power: use them to choose
+With about 89 months these tests have low power: use them to choose
 CANDIDATES, not as final proof.
 
 OUTPUTS (<CC>/processed/pretests/)
@@ -47,6 +57,9 @@ OUTPUTS (<CC>/processed/pretests/)
     <prefix>_granger.csv             target, feature, lags, F, p, p_adj, significant
     <prefix>_feature_correlation.csv correlation matrix of the features
     <prefix>_vif.csv                 VIF of each feature
+    <prefix>_noise.csv               one row per series: n, std, sigma_mad, sigma_iqr,
+                                     std_mad, kurtosis, peak_date, peak_z,
+                                     ljungbox_p6, ljungbox_p12
     <prefix>_pretests_summary.csv    one row per target x feature: significant
                                      lags, strongest lag, best Granger result,
                                      and whether it is a candidate
@@ -62,12 +75,13 @@ from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.tools.tools import add_constant
 from statsmodels.tsa.ar_model import ar_select_order
+from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tsa.stattools import grangercausalitytests
 
 # ------------------------------------------------------------------------------
 # CONFIGURATION
 # ------------------------------------------------------------------------------
-TRAIN_END = "2025-10-01"  # last training month (hold-out test: the 12 months after)
+TRAIN_END = "2026-10-01"  # last month used: every month (no hold-out period)
 MAX_LAG = 12              # cross-correlation lags, in months
 GRANGER_LAG = 6           # Granger tests with 1..GRANGER_LAG lags
 MAX_AR = 6                # highest AR order tried for pre-whitening
@@ -91,8 +105,10 @@ def load_series(path: Path, train_end: str) -> tuple[pd.DataFrame, list[str], li
 
     # Target columns keep their transformation in the name (bev_share_diff2, ...).
     targets = [c for c in df.columns if any(c.startswith(t + "_") for t in TARGETS)]
-    # Continuous features only: 0/1 columns (dummies) are left to the models.
-    is_dummy = lambda c: c.endswith("_dummy") or set(df[c].dropna().unique()) <= {0, 1}
+    # Continuous features only: the incentive features (amounts that change a
+    # few times, 0/1 dummies) are left to the models.
+    is_dummy = lambda c: (c.startswith("incentive_") or c.endswith("_dummy")
+                          or set(df[c].dropna().unique()) <= {0, 1})
     features = [c for c in df.columns if c not in targets and not is_dummy(c)]
     return df, targets, features
 
@@ -213,6 +229,31 @@ def summarise(ccf: pd.DataFrame, gr: pd.DataFrame) -> pd.DataFrame:
 # ------------------------------------------------------------------------------
 # MAIN
 # ------------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
+# TEST 4: NOISE (CLASSIC VS ROBUST VARIANCE) AND WHITE NOISE
+# ------------------------------------------------------------------------------
+def noise(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """Classic and robust spread of each series, its most extreme month, and Ljung-Box."""
+    rows = []
+    for col in columns:
+        x = df[col].dropna()
+        med = x.median()
+        sigma_mad = 1.4826 * (x - med).abs().median()
+        sigma_iqr = (x.quantile(0.75) - x.quantile(0.25)) / 1.349
+        z = (x - med) / sigma_mad if sigma_mad > 0 else pd.Series(np.nan, index=x.index)
+        lb = acorr_ljungbox(x, lags=[6, 12])
+        rows.append({
+            "series": col, "n": len(x), "std": x.std(ddof=1),
+            "sigma_mad": sigma_mad, "sigma_iqr": sigma_iqr,
+            "std_mad": x.std(ddof=1) / sigma_mad if sigma_mad > 0 else np.nan,
+            "kurtosis": x.kurt(),
+            "peak_date": z.abs().idxmax().strftime("%Y-%m") if z.notna().any() else None,
+            "peak_z": z.loc[z.abs().idxmax()] if z.notna().any() else np.nan,
+            "ljungbox_p6": lb["lb_pvalue"].iloc[0], "ljungbox_p12": lb["lb_pvalue"].iloc[1],
+        })
+    return pd.DataFrame(rows)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Cross-correlation, Granger and collinearity tests.")
     parser.add_argument("--country", required=True, choices=sorted(FILE_PREFIX), help="country code, e.g. DE")
@@ -232,15 +273,19 @@ if __name__ == "__main__":
     gr = adjust(granger(df, targets, features))
     corr, vif = collinearity(df, features)
     summary = summarise(ccf, gr)
+    noise_table = noise(df, targets + features)
 
     ccf.round(4).to_csv(out_dir / f"{prefix}_ccf.csv", index=False)
     gr.round(4).to_csv(out_dir / f"{prefix}_granger.csv", index=False)
     corr.to_csv(out_dir / f"{prefix}_feature_correlation.csv")
     vif.round(2).to_csv(out_dir / f"{prefix}_vif.csv", index=False)
     summary.to_csv(out_dir / f"{prefix}_pretests_summary.csv", index=False)
+    noise_table.round(4).to_csv(out_dir / f"{prefix}_noise.csv", index=False)
 
     print("Summary (p-values corrected with Benjamini-Hochberg):")
     print(summary.to_string(index=False))
     print("\nCollinearity between features (same month):")
     print(corr.to_string())
     print(vif.round(2).to_string(index=False))
+    print("\nNoise (classic vs robust standard deviation, Ljung-Box):")
+    print(noise_table.round(3).to_string(index=False))
