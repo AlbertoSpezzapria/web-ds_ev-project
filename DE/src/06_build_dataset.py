@@ -1,4 +1,4 @@
-"""Final monthly dataset for Germany: all raw features + derived features (IT/datasets.pdf).
+"""Final monthly dataset for Germany: all raw features + derived features.
 
 Column names and definitions follow the Italian pipeline.
 
