@@ -32,13 +32,14 @@ LEVELS, NOT DIFFERENCES
 
 INPUT
     <CC>/interim/**/<prefix>_ev_monthly.parquet   the shares in levels
-    <CC>/processed/<prefix>_dataset.parquet       the features in levels (config B)
+    <CC>/processed/<prefix>_features_levels.parquet   the model features in levels (config B)
 
 FEATURE SETS (config), the same information as the LightGBM configs
     A   the target series + month of the year
     B   A + running costs (petrol, diesel, EV per 100 km), charging points
-        per 100k inhabitants, the three 0/1 incentive dummies and the
-        announced dummy, all up to month T
+        per 100k inhabitants, the incentive amounts and the 0/1 announced
+        dummies per car type, all up to month T (features constant over the
+        whole sample, e.g. the HEV grant in Germany, are left out)
 
 OUTPUTS (<CC>/results/)
     forecasts_mistral.(parquet|csv), metrics_mistral.csv, tests_mistral.csv
@@ -50,8 +51,11 @@ OUTPUTS (<CC>/results/)
 import argparse
 import hashlib
 import json
+import queue
 import re
+import threading
 import urllib.request
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -69,15 +73,17 @@ OPTIONS = {
     "num_predict": 50,    # the answer is one short JSON object
 }
 
-# Features of config B, in levels. Continuous ones are rescaled; the dummies
-# are built from the incentive amounts (1 if a public grant is in force).
-CONTINUOUS = ["cost_petrol_100km", "cost_diesel_100km", "cost_ev_100km", "charging_points_per_100k"]
-DUMMIES = {
-    "incentive_bev_dummy": "incentive_amount_bev_eur",
-    "incentive_phev_dummy": "incentive_amount_phev_eur",
-    "incentive_hev_dummy": "incentive_amount_hev_eur",
-}
-ANNOUNCED = "incentive_announced_dummy"
+# Features of config B, in levels. Continuous ones (incentive amounts included)
+# are rescaled; the announced dummies stay 0/1.
+CAR_TYPES = ["bev", "phev", "hev"]
+CONTINUOUS = (["cost_petrol_100km", "cost_diesel_100km", "cost_ev_100km", "charging_points_per_100k"]
+              + [f"incentive_amount_{t}" for t in CAR_TYPES])
+DUMMIES = [f"incentive_announced_{t}" for t in CAR_TYPES]
+# A call that gets no answer within TIMEOUT seconds is sent again, up to
+# RETRIES times (the local server sometimes leaves a request hanging).
+TIMEOUT = 120
+RETRIES = 3
+SAVE_EVERY = 10   # write the cache to disk every 10 new answers
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
@@ -86,15 +92,14 @@ MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 # ------------------------------------------------------------------------------
 def load_features(country: str) -> pd.DataFrame:
     """Features of config B in levels, indexed by date (x1, x2, ... in this order)."""
-    path = REPO_DIR / country / "processed" / f"{FILE_PREFIX[country]}_dataset.parquet"
+    path = REPO_DIR / country / "processed" / f"{FILE_PREFIX[country]}_features_levels.parquet"
     if not path.exists():
-        raise FileNotFoundError(f"{path} not found: run the country's dataset script first")
+        raise FileNotFoundError(f"{path} not found: run the country's model dataset script first")
     df = pd.read_parquet(path)
     df["date"] = pd.to_datetime(df["date"])
     df = df.set_index("date").sort_index()
-    for dummy, amount in DUMMIES.items():
-        df[dummy] = (df[amount] > 0).astype(int)
-    return df[CONTINUOUS + list(DUMMIES) + [ANNOUNCED]]
+    # A feature that never changes carries no information: left out.
+    return df[[c for c in CONTINUOUS + DUMMIES if df[c].nunique() > 1]]
 
 
 def rescale(series: pd.Series) -> tuple[pd.Series, float]:
@@ -104,6 +109,8 @@ def rescale(series: pd.Series) -> tuple[pd.Series, float]:
     same range. Returns the scaled series and the constant, to scale back.
     """
     scale = series.abs().max() / 10
+    if scale == 0:  # e.g. no grant yet in the history: all zeros, kept as they are
+        return series, 1.0
     return series / scale, scale
 
 
@@ -121,7 +128,7 @@ def build_prompt(y: pd.Series, x: pd.DataFrame | None, next_date: pd.Timestamp) 
         for t, (date, value) in enumerate(y.items(), start=1):
             lines.append(f"{t}\t{MONTHS[date.month - 1]}\t{value:.2f}")
     else:
-        n_cont = len(CONTINUOUS)
+        n_cont = sum(c in CONTINUOUS for c in x.columns)  # continuous columns come first
         names = [f"x{i}" for i in range(1, x.shape[1] + 1)]
         lines.append(f"y = the series to forecast; x1..x{n_cont} = related monthly indicators; "
                      f"x{n_cont + 1}..x{x.shape[1]} = 0/1 policy indicators.\n")
@@ -139,15 +146,50 @@ def build_prompt(y: pd.Series, x: pd.DataFrame | None, next_date: pd.Timestamp) 
 # ------------------------------------------------------------------------------
 # CALLS (with cache)
 # ------------------------------------------------------------------------------
-def ask(prompt: str, cache: dict) -> str:
+def call_ollama(body: bytes) -> str:
+    """One request to the local server; returns the raw answer text."""
+    request = urllib.request.Request(OLLAMA_URL, body, {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        return json.load(response)["response"]
+
+
+def call_with_deadline(body: bytes) -> str:
+    """call_ollama with a hard time limit: a hanging request is abandoned and sent again.
+
+    The request runs in a daemon thread, so a request that never returns does
+    not block the script (or its exit).
+    """
+    for attempt in range(1, RETRIES + 1):
+        result = queue.Queue()
+        worker = threading.Thread(target=lambda: result.put(_safe_call(body)), daemon=True)
+        worker.start()
+        try:
+            answer = result.get(timeout=TIMEOUT)
+        except queue.Empty:
+            answer = TimeoutError(f"no answer in {TIMEOUT} s")
+        if not isinstance(answer, Exception):
+            return answer
+        print(f"    attempt {attempt}: {answer}")
+    raise RuntimeError(f"Ollama did not answer after {RETRIES} attempts")
+
+
+def _safe_call(body: bytes):
+    """call_ollama, returning the exception instead of raising it (for the worker thread)."""
+    try:
+        return call_ollama(body)
+    except Exception as err:  # noqa: BLE001 - passed back to the caller
+        return err
+
+
+def ask(prompt: str, cache: dict, cache_file: Path | None = None) -> str:
     """Raw answer of the model to a prompt; from the cache if already asked."""
     key = hashlib.sha256(json.dumps([LLM, OPTIONS, prompt]).encode()).hexdigest()
     if key not in cache:
         body = json.dumps({"model": LLM, "prompt": prompt, "stream": False,
                            "format": "json", "options": OPTIONS}).encode()
-        request = urllib.request.Request(OLLAMA_URL, body, {"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=300) as response:
-            cache[key] = json.load(response)["response"]
+        cache[key] = call_with_deadline(body)
+        if cache_file is not None and len(cache) % SAVE_EVERY == 0:
+            cache_file.write_text(json.dumps(cache))  # progress kept if the run stops
     return cache[key]
 
 
@@ -165,8 +207,8 @@ def parse(answer: str) -> float | None:
 # ------------------------------------------------------------------------------
 # ROLLING-ORIGIN FORECASTS
 # ------------------------------------------------------------------------------
-def forecast_all(shares: pd.DataFrame, features: pd.DataFrame, country: str,
-                 cache: dict, limit: int | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+def forecast_all(shares: pd.DataFrame, features: pd.DataFrame, country: str, cache: dict,
+                 limit: int | None = None, cache_file: Path | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """One call per target x config x origin; return forecasts and raw answers."""
     rows, answers = [], []
     for target in TARGETS:
@@ -177,11 +219,11 @@ def forecast_all(shares: pd.DataFrame, features: pd.DataFrame, country: str,
             y, y_scale = rescale(history)
             # Each feature is rescaled on its own history; dummies stay 0/1.
             x = features.loc[history.index].copy()
-            for col in CONTINUOUS:
+            for col in [c for c in CONTINUOUS if c in x.columns]:
                 x[col] = rescale(x[col])[0]
 
             for config, x_in in [("A", None), ("B", x)]:
-                answer = ask(build_prompt(y, x_in, date), cache)
+                answer = ask(build_prompt(y, x_in, date), cache, cache_file)
                 value = parse(answer)
                 fallback = value is None
                 y_pred = history.iloc[-1] if fallback else value * y_scale
@@ -215,7 +257,7 @@ if __name__ == "__main__":
     shares = load_shares(args.country)
     features = load_features(args.country)
     try:
-        forecasts, answers = forecast_all(shares, features, args.country, cache, args.limit)
+        forecasts, answers = forecast_all(shares, features, args.country, cache, args.limit, cache_file)
     finally:
         # Save the answers obtained so far, also if the run stops.
         cache_file.write_text(json.dumps(cache))

@@ -9,8 +9,8 @@ INPUT
     already stationary (levels or differences), BEFORE the lags. The tests
     themselves look for the useful lags.
 
-ONLY THE TRAINING MONTHS (up to --train-end) are used, so the choice of the
-features does not look at the final test period.
+ALL THE MONTHS (up to --train-end, by default the last month) are used:
+decided with the partner, there is no hold-out period.
 
 TESTS (targets = bev/phev/hev share; features = the continuous series)
 1. Cross-correlation after PRE-WHITENING (Box-Jenkins)
@@ -45,11 +45,11 @@ MULTIPLE TESTING
    with Benjamini-Hochberg (false discovery rate); "significant" uses the
    corrected p-value.
 
-NOT TESTED HERE: the 0/1 incentive dummies. They change only a few times
-(Germany: twice in 8 years), so a correlation would rest on 2 events. They are
-judged in the models (add/remove one feature with the Diebold-Mariano test).
+NOT TESTED HERE: the incentive features (amounts and announced dummies per car
+type). They change only a few times, so a correlation would rest on a handful
+of events. They are judged in the models (add/remove one feature, Clark-West).
 
-With about 77 training months these tests have low power: use them to choose
+With about 89 months these tests have low power: use them to choose
 CANDIDATES, not as final proof.
 
 OUTPUTS (<CC>/processed/pretests/)
@@ -81,7 +81,7 @@ from statsmodels.tsa.stattools import grangercausalitytests
 # ------------------------------------------------------------------------------
 # CONFIGURATION
 # ------------------------------------------------------------------------------
-TRAIN_END = "2025-10-01"  # last training month (hold-out test: the 12 months after)
+TRAIN_END = "2026-10-01"  # last month used: every month (no hold-out period)
 MAX_LAG = 12              # cross-correlation lags, in months
 GRANGER_LAG = 6           # Granger tests with 1..GRANGER_LAG lags
 MAX_AR = 6                # highest AR order tried for pre-whitening
@@ -105,8 +105,10 @@ def load_series(path: Path, train_end: str) -> tuple[pd.DataFrame, list[str], li
 
     # Target columns keep their transformation in the name (bev_share_diff2, ...).
     targets = [c for c in df.columns if any(c.startswith(t + "_") for t in TARGETS)]
-    # Continuous features only: 0/1 columns (dummies) are left to the models.
-    is_dummy = lambda c: c.endswith("_dummy") or set(df[c].dropna().unique()) <= {0, 1}
+    # Continuous features only: the incentive features (amounts that change a
+    # few times, 0/1 dummies) are left to the models.
+    is_dummy = lambda c: (c.startswith("incentive_") or c.endswith("_dummy")
+                          or set(df[c].dropna().unique()) <= {0, 1})
     features = [c for c in df.columns if c not in targets and not is_dummy(c)]
     return df, targets, features
 

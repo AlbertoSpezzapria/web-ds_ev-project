@@ -22,8 +22,7 @@ FORECAST (origin T = last month the model may see, h = months ahead)
 
 EVALUATION (evaluation.py)
     Rolling origin, expanding window: one forecast per origin from
-    FIRST_ORIGIN to TRAIN_END - h, i.e. 40 forecasts per target. The 12
-    hold-out months after TRAIN_END are not touched.
+    FIRST_ORIGIN to LAST_MONTH - h, i.e. 52 forecasts per target.
 
 OUTPUTS (<CC>/results/)
     forecasts_baselines.(parquet|csv)  one row per forecast (config = "none")

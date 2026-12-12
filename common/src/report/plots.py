@@ -6,14 +6,14 @@ Shared by all countries. Usage (from the repository root), after the models:
 OUTPUTS (<CC>/results/figures/, PNG)
     rolling_rmse.png        RMSE over the last 6 forecasts, one panel per target,
                             every model's main configs + the seasonal naive, with the
-                            months where an incentive dummy changes: WHEN do the
+                            months where an incentive amount changes: WHEN do the
                             models miss?
     forecasts.png           share observed vs forecast (seasonal naive, LightGBM A,
-                            Mistral A), one panel per target
+                            Elastic Net A, Mistral A), one panel per target
     noise.png               std / sigma_mad of every stationary series: ~1 steady
                             noise, > 1.5 variance from a few spikes
     importance_lightgbm.png share of the gain of the top features of LightGBM B,
-                            mean +- std over the 40 fits (stability)
+                            mean +- std over the 52 fits (stability)
 
 Colors: fixed order per model/config (the same series has the same color in
 every chart); the seasonal naive, the reference, is a dashed gray line.
@@ -28,7 +28,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "models"))
-from evaluation import FILE_PREFIX, REPO_DIR, TARGETS, load_model_dataset  # noqa: E402
+from evaluation import FILE_PREFIX, REPO_DIR, TARGETS  # noqa: E402
 
 # ------------------------------------------------------------------------------
 # STYLE
@@ -40,8 +40,8 @@ SERIES = {               # fixed categorical order, never by rank
     ("lightgbm", "B"): ("LightGBM B", "#f47230"),
     ("mistral", "A"): ("Mistral A", "#00b894"),
     ("mistral", "B"): ("Mistral B", "#f2a600"),
-    ("regression", "A"): ("Regression A", "#ee7fac"),
-    ("regression", "B"): ("Regression B", "#6a4ce2"),
+    ("elasticnet", "A"): ("Elastic Net A", "#ee7fac"),
+    ("elasticnet", "B"): ("Elastic Net B", "#6a4ce2"),
 }
 TITLES = {"bev_share": "BEV", "phev_share": "PHEV", "hev_share": "HEV"}
 
@@ -71,16 +71,18 @@ def read_results(country: str, kind: str) -> pd.DataFrame:
 
 
 def incentive_events(country: str, start: pd.Timestamp, end: pd.Timestamp) -> list[tuple]:
-    """Months where an incentive dummy changes, inside [start, end]: (date, label)."""
-    model_df = load_model_dataset(country)
+    """Months where an incentive amount goes up (+) or down (−), inside [start, end]: (date, label)."""
+    path = REPO_DIR / country / "processed" / f"{FILE_PREFIX[country]}_features_levels.parquet"
+    levels = pd.read_parquet(path)
+    levels["date"] = pd.to_datetime(levels["date"])
+    levels = levels.set_index("date").sort_index()
     events = {}
-    for col in [c for c in model_df.columns if c.endswith("_dummy")]:
-        change = model_df[col].diff().fillna(0) != 0
-        for date in model_df.index[change]:
+    for col in [c for c in levels.columns if c.startswith("incentive_amount_")]:
+        step = levels[col].diff().fillna(0)
+        for date in levels.index[step != 0]:
             if start <= date <= end:
-                name = col.removeprefix("incentive_").removesuffix("_dummy")
-                sign = "+" if model_df.loc[date, col] == 1 else "−"
-                events.setdefault(date, []).append(f"{name}{sign}")
+                name = col.removeprefix("incentive_amount_")
+                events.setdefault(date, []).append(f"{name}{'+' if step[date] > 0 else '−'}")
     return [(d, " ".join(labels)) for d, labels in sorted(events.items())]
 
 
@@ -133,7 +135,7 @@ def plot_forecasts(country: str, out: Path) -> None:
         ref = g[g["model"] == "seasonal_naive"]
         ax.plot(ref["date"], ref["y_pred"], color=REFERENCE, linestyle="--", linewidth=1.5,
                 label="Seasonal naive")
-        for key in [("lightgbm", "A"), ("mistral", "A")]:
+        for key in [("lightgbm", "A"), ("elasticnet", "A"), ("mistral", "A")]:
             s = g[(g["model"] == key[0]) & (g["config"] == key[1])]
             if len(s):
                 name, color = SERIES[key]
@@ -141,7 +143,7 @@ def plot_forecasts(country: str, out: Path) -> None:
         mark_events(ax, events, label=i == 0)
         ax.set_title(TITLES[target], loc="left")
         ax.set_ylabel("Share (%)")
-    axes[0].legend(ncol=4, loc="lower left", bbox_to_anchor=(0, 1.08), fontsize=8)
+    axes[0].legend(ncol=5, loc="lower left", bbox_to_anchor=(0, 1.08), fontsize=8)
     axes[-1].set_xlabel("Forecast month (one month ahead)")
     fig.suptitle(f"{country}: observed share and forecasts", x=0.01, ha="left",
                  fontweight="bold", y=1.0)
@@ -162,7 +164,7 @@ def plot_noise(country: str, out: Path) -> None:
     ax.set_xlim(0, noise["std_mad"].max() * 1.35)
     ax.set_xlabel("σ / σ_MAD  (1 = steady noise, > 1.5 = variance from a few spikes)")
     ax.grid(axis="y", visible=False)
-    ax.set_title(f"{country}: noise of the stationary series (training months)", loc="left")
+    ax.set_title(f"{country}: noise of the stationary series (all months)", loc="left")
     fig.savefig(out / "noise.png")
     plt.close(fig)
 
@@ -181,7 +183,7 @@ def plot_importance(country: str, out: Path, top: int = 6) -> None:
         ax.set_xlabel("Share of the gain (%), mean ± std")
         ax.grid(axis="y", visible=False)
         ax.tick_params(axis="y", labelsize=7)
-    fig.suptitle(f"{country}: most used features of LightGBM B over the 40 fits",
+    fig.suptitle(f"{country}: most used features of LightGBM B over the 52 fits",
                  x=0.01, ha="left", fontweight="bold")
     fig.tight_layout()
     fig.savefig(out / "importance_lightgbm.png")

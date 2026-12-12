@@ -142,8 +142,11 @@ Leakage warning: to predict month t, do not use the same-month registrations or 
 
 ## Model dataset: `<CC>/processed/<country>_model_dataset`
 
-Only the features used for training, already made stationary and lagged. It is built from the
-final dataset (DE: `DE/src/07_build_model_dataset.py`).
+Only the features used for training, already made stationary and lagged. Built by
+`DE/src/07_build_model_dataset.py` (DE) and `IT/src/07_dataset_aggregation.py`, `08_differentiation.py`,
+`09_lag.py` (IT); the two datasets have the same 45 columns. For IT,
+`common/src/complete_processed.py --country IT` then writes the other processed files the shared
+scripts need (features in levels, stationary series, stationarity report).
 
 **Features, in levels before the transformation** (decided with the partner; names as in this
 file for every country):
@@ -153,7 +156,7 @@ file for every country):
 | Targets | `bev_share`, `phev_share`, `hev_share` |
 | Running costs per 100 km (EUR) | `cost_petrol_100km`, `cost_diesel_100km`, `cost_ev_100km` (electric car, blended home/public charging price) |
 | Infrastructure | `charging_points_per_100k` |
-| Incentives (0/1) | `incentive_bev_dummy`, `incentive_phev_dummy`, `incentive_hev_dummy` (1 when the public grant for that car type is > 0) and `incentive_announced_dummy` |
+| Incentives, per car type (Italian format, decided with the partner) | `incentive_amount_bev/phev/hev`: highest public grant (EUR) for that type in force on any day of the month; `incentive_announced_bev/phev/hev`: 1 when, for at least half of the month's days, a regime that pays a grant for that type is announced but not in force yet. Both from the events table |
 | Calendar | `month_sin`, `month_cos` |
 
 **Stationarity.** Each target, saving and infrastructure series is stationary when ADF rejects a
@@ -161,28 +164,26 @@ unit root (p < 0.05) **and** KPSS does not reject stationarity (p ≥ 0.05). If 
 differenced (t − t−1) and tested again, at most twice; **the targets at most once**. A 2nd
 difference of a share over-differences it (DE `bev_share`: the January 2024 break passes for a
 unit root, and after diff2 the lag-1 autocorrelation is −0.63) and makes the models extrapolate the
-last jump. The report marks a target stopped by this cap with `capped = True`. The tests use only the months up to
-`TRAIN_END`, so the test period does not influence the choice. The incentive dummies and the
+last jump. The report marks a target stopped by this cap with `capped = True`. The tests use
+**all the months** (decided with the partner: no hold-out period). The incentive features and the
 calendar are not tested and stay as they are. The column name records the transformation:
 `<col>_level`, `<col>_diff1`, `<col>_diff2`. Each country writes its choices to
 `<country>_stationarity_report.csv`, so the order can differ between countries.
 
-**Lags.** Every continuous feature (targets, running costs, infrastructure) enters with lags 1, 2
-and 3 months (`<name>_lag1..3`). The transformed targets are also kept at lag 0: they are the values
-to predict (y), never inputs. `month_sin`, `month_cos` and the four incentive dummies are kept at
-lag 0 only, with no lags: the calendar and whether a grant is in force (or announced) in the
-forecast month are known when the forecast is made, and the lags of a 0/1 step only repeat the same
-few events. The first rows, where a difference or a lag is missing, are
-dropped.
+**Lags.** Every feature, incentives included, enters with lags 1, 2 and 3 months
+(`<name>_lag1..3`). The transformed targets are also kept at lag 0: they are the values to predict
+(y), never inputs. `month_sin` and `month_cos` are kept at lag 0 only. The first rows, where a
+difference or a lag is missing, are dropped.
 
-The same series before the lags are saved as `<country>_stationary_series`: they are the input of
-the pre-training tests.
+The same series before the lags are saved as `<country>_stationary_series` (input of the
+pre-training tests), and the selected features in levels as `<country>_features_levels` (input of
+the Mistral prompts).
 
 ## Pre-training tests: `<CC>/processed/pretests/`
 
 Shared script `common/src/feature_pretests.py --country <CC>`, run on the stationary series and on
-the **training months only** (up to `2025-10`). Targets: the three shares. Features: the continuous
-series; the 0/1 incentive dummies change too rarely and are judged in the models.
+**all the months**. Targets: the three shares. Features: the continuous series; the incentive
+features change too rarely and are judged in the models.
 
 | Test | Output | Reading |
 |---|---|---|
@@ -192,7 +193,7 @@ series; the 0/1 incentive dummies change too rarely and are judged in the models
 | Summary | `<country>_pretests_summary.csv` | significant lags, strongest lag, best Granger result, `candidate` |
 | Noise of targets and features: classic std vs robust `sigma_mad` = 1.4826 × MAD and `sigma_iqr` = IQR / 1.349; excess kurtosis; month of the largest robust deviation; Ljung–Box at lags 6 and 12 | `<country>_noise.csv` (`series, n, std, sigma_mad, sigma_iqr, std_mad, kurtosis, peak_date, peak_z, ljungbox_p6, ljungbox_p12`) | `std_mad` ≈ 1 steady noise, > 1.5 variance from a few spikes; Ljung–Box p ≥ 0.05 = no autocorrelation to exploit (white noise) |
 
-p-values are corrected with Benjamini–Hochberg within each test. With about 77 training months the
+p-values are corrected with Benjamini–Hochberg within each test. With about 89 months the
 tests have low power: they select candidates, the models decide.
 
 ## Model results: `<CC>/results/`
@@ -204,34 +205,35 @@ Every model script in `common/src/models/` uses the shared framework in `evaluat
 
 | Setting | Value |
 |---|---|
-| Selection period | forecasts of the months up to `TRAIN_END = 2025-10`; the 12 months after it are the final hold-out test, untouched until the final forecasts |
-| Rolling origin, expanding window | for each origin T from 2022-06 to TRAIN_END − h, the model sees only the data up to T and forecasts T + h (h = 1: 40 forecasts per target) |
+| Period | all the months up to `LAST_MONTH = 2026-10` (decided with the partner: no hold-out period, the results above showed little to gain from keeping 12 months aside) |
+| Rolling origin, expanding window | for each origin T from 2022-06 to LAST_MONTH − h, the model sees only the data up to T and forecasts T + h (h = 1: 52 forecasts per target, 2022-07 to 2026-10) |
 | Scale | every forecast is stored and scored on the **share in levels** (percentage points), also when the model predicts a difference |
 | Metrics | MAE, RMSE, MASE = MAE / MAE of the seasonal naive on the same months (< 1 = better than last year's value); shape of the errors (RMSE/MAE, robust σ_MAD, std/σ_MAD); bias; R²_OOS against the random walk with drift; directional accuracy; rolling RMSE over 6 months |
 | Error sign | `error = y_pred − y_true`: > 0 = over-forecast (also for `bias`) |
-| Tests | Diebold–Mariano with the Harvey–Leybourne–Newbold small-sample correction (non-nested models); Clark–West (nested models: A vs A+X, B−X vs B, drift vs model for R²_OOS); both one-sided. Bias: two-sided t-test with Newey–West errors. Direction: one-sided Pesaran–Timmermann |
+| Tests | Diebold–Mariano with the Harvey–Leybourne–Newbold small-sample correction (non-nested models), on absolute errors (main) and squared errors (check); Clark–West (nested models: A vs A+X, B−X vs B, drift vs model for R²_OOS); both one-sided. Bias: two-sided t-test with Newey–West errors. Direction: one-sided Pesaran–Timmermann |
 
-**Files** (`<model>` = `baselines`, `lightgbm`, `mistral`, ...)
+**Files** (`<model>` = `baselines`, `lightgbm`, `elasticnet`, `mistral`)
 
 | File | Columns |
 |---|---|
 | `forecasts_<model>.(parquet\|csv)` | `country, target, model, config, origin, date, horizon, y_true, y_pred, error` (one row per forecast; `error = y_pred − y_true`; `config` = feature set, e.g. `A`, `B`, `A+cost_ev_100km`, `B-cost_ev_100km`, `none` for the baselines) |
-| `metrics_<model>.csv` | `country, target, model, config, n, mae, rmse, mase, rmse_mae, sigma_mad, std_mad, bias, bias_p, r2_oos, r2_oos_p, da, da_p` (+ `dm_stat, dm_p` for every model except the baseline). `rmse_mae` ≈ 1.25 for steady normal errors, > 1.5 = a few big misses dominate; `sigma_mad` = 1.4826 × median \|e − median(e)\| (robust spread); `std_mad` = std / sigma_mad; `bias` = mean error; `r2_oos` = 1 − SSE / SSE of y(T) + mean change up to T (> 0 = signal beyond the trend); `da` = % of months with the direction of y(T+1) − y(T) right. All definitions in `evaluation.compute_metrics` |
-| `tests_<model>.csv` | `country, target, model, config, reference, n, dm_stat, dm_p`: Diebold–Mariano against the seasonal naive (dm_p < 0.05 = significantly better) |
+| `metrics_<model>.csv` | `country, target, model, config, n, mae, rmse, mase, rmse_mae, sigma_mad, std_mad, bias, bias_p, r2_oos, r2_oos_p, da, da_p` (+ `dm_abs_stat, dm_abs_p, dm_stat, dm_p` for every model except the baseline). `rmse_mae` ≈ 1.25 for steady normal errors, > 1.5 = a few big misses dominate; `sigma_mad` = 1.4826 × median \|e − median(e)\| (robust spread); `std_mad` = std / sigma_mad; `bias` = mean error; `r2_oos` = 1 − SSE / SSE of y(T) + mean change up to T (> 0 = signal beyond the trend); `da` = % of months with the direction of y(T+1) − y(T) right. All definitions in `evaluation.compute_metrics` |
+| `tests_<model>.csv` | `country, target, model, config, reference, n, dm_abs_stat, dm_abs_p, dm_stat, dm_p`: Diebold–Mariano against the seasonal naive on absolute errors (`dm_abs_*`, main test: consistent with MAE/MASE and robust to the few shock months) and on squared errors (`dm_*`, check); p < 0.05 = significantly better |
 | `rolling_<model>.csv` | `country, target, model, config, date, rolling_rmse`: RMSE of the last 6 forecasts up to `date`, main configs only (not A+X / B−X) |
 | `selection_<model>.csv` | `country, target, model, feature, mae_A, mae_A+X, mae_B-X, mae_B, cw_add_stat, cw_add_p, cw_remove_stat, cw_remove_p, cw_add_p_adj, cw_remove_p_adj, evidence`: Clark–West A vs A+X (does X help alone?) and B−X vs B (is X needed in B?); p-values corrected with Benjamini–Hochberg within each test; `evidence` = `both`, `alone`, `in_B` or `none` |
 | `mistral_answers.csv` | `target, config, origin, answer, fallback`: raw answer of every call; `fallback = True` when it could not be read and the last value was used |
-| `importance_lightgbm.csv` | `target, config, feature, gain_share, gain_std, gain_cv, top3_share`: share of the total gain of each input over the 40 fits (mean, std, cv = std / mean, % of fits where it is in the top 3): a stable feature has a low `gain_cv` and a high `top3_share` |
-| `figures/*.png` | charts for the report, from `common/src/report/plots.py --country <CC>` (needs matplotlib), run after all models: `rolling_rmse.png` (6-month RMSE of every model, with the months where an incentive dummy changes), `forecasts.png` (observed share vs seasonal naive, LightGBM A, Mistral A), `noise.png` (std / σ_MAD of every stationary series), `importance_lightgbm.png` (top features of LightGBM B, mean ± std over the 40 fits) |
-| `coefficients_<model>.csv` (regression, to do) | `target, config, feature, coef_mean, coef_std, sign_flip_share`: the same stability check on the coefficients over the 40 fits |
+| `importance_lightgbm.csv` | `target, config, feature, gain_share, gain_std, gain_cv, top3_share`: share of the total gain of each input over the 52 fits (mean, std, cv = std / mean, % of fits where it is in the top 3): a stable feature has a low `gain_cv` and a high `top3_share` |
+| `figures/*.png` | charts for the report, from `common/src/report/plots.py --country <CC>` (needs matplotlib), run after all models: `rolling_rmse.png` (6-month RMSE of every model, with the months where an incentive amount changes), `forecasts.png` (observed share vs seasonal naive, LightGBM A, Elastic Net A, Mistral A), `noise.png` (std / σ_MAD of every stationary series), `importance_lightgbm.png` (top features of LightGBM B, mean ± std over the 52 fits) |
+| `coefficients_elasticnet.csv` | `target, config, feature, coef_mean, coef_std, coef_cv, abs_coef_mean, nonzero_share, top3_share`: standardized coefficients over the 52 fits (configs A and B): mean, std, cv = std / mean \|coef\|, % of fits where the coefficient is not 0 and where it is in the top 3 by size. A stable feature keeps its sign and size |
 
 **Models** (one per family, decided with the project partner)
 
 | Family | Script | Configs | Forecast |
 |---|---|---|---|
 | Baseline | `baselines.py` (run first: reference of the MASE and of the DM test) | `none` | `seasonal_naive`: y(T + 1) = y(T − 11) |
-| Trees | `lightgbm_model.py` | `A` = lags 1–3 of the target + `month_sin/cos`; `B` = A + every exogenous feature (lags 1–3 of costs and charging points, dummies at lag 0; other targets excluded); `A+X` / `B-X` for each exogenous feature X (all its columns; features constant over the sample, e.g. the DE HEV grant dummy, are left out) | predicts the stationary target, turned back into levels; fixed hyperparameters, refitted at each origin |
-| LLM | `mistral_model.py` (Mistral 7B, local via Ollama) | `A` = the target series + month of the year; `B` = A + running costs, charging points, incentive and announced dummies, all in levels | anonymised prompt (no country, names or years; series rescaled so the max is 10), the table of months up to T, JSON answer; temperature 0, fixed seed, answers cached in `results/cache/` |
+| Regression | `elasticnet_model.py` (partner) | same as LightGBM | ElasticNet on standardized inputs (scaler fitted on the months up to T); `alpha` and `l1_ratio` chosen at each origin by `TimeSeriesSplit(5)` on the months up to T; predicts the stationary target, turned back into levels |
+| Trees | `lightgbm_model.py` | `A` = lags 1–3 of the target + `month_sin/cos`; `B` = A + lags 1–3 of every exogenous feature (costs, charging points, incentive amounts and announced dummies; other targets excluded); `A+X` / `B-X` for each exogenous feature X (all its lags; features constant over the sample, e.g. the DE HEV grant, are left out) | predicts the stationary target, turned back into levels; fixed hyperparameters, refitted at each origin |
+| LLM | `mistral_model.py` (Mistral 7B, local via Ollama) | `A` = the target series + month of the year; `B` = A + running costs, charging points, incentive amounts and announced dummies per car type, all in levels up to T | anonymised prompt (no country, names or years; series rescaled so the max is 10), the table of months up to T, JSON answer; temperature 0, fixed seed, answers cached in `results/cache/` |
 
 ## Assumptions
 
@@ -256,11 +258,12 @@ Country-specific charging parameters (constant over time):
 
 | Table | IT | DE |
 |---|---|---|
-| ev_monthly | ✅ (`it-pipeline`) | ✅ |
+| ev_monthly | ✅ | ✅ |
 | fuel_prices | ✅ | ✅ |
 | electricity_prices | ✅ | ✅ |
 | population | ✅ | ✅ (Eurostat on 1 January, interpolated and extrapolated) |
-| charging_points | ⚠️ uses `charging_points_ac/dc`: rename to `normal/fast` | ✅ (BNetzA) |
-| incentives | ✅ on `it-pipeline` (`06_incentives.py`, same output columns) | ✅ |
-| final dataset | ⚠️ `it-pipeline` has its own (`07_dataset_composition.py`), with different names | ✅ (`DE/src/06_build_dataset.py`) |
-| model dataset | ⚠️ `it-pipeline` (`08_differentiation.py`, `09_final_dataset.py`): to align: one 0/1 dummy for all incentives instead of one per car type, extra cost columns, lag 0 of the inputs, renamed columns | ✅ (`DE/src/07_build_model_dataset.py`) |
+| charging_points | ✅ (`charging_points_ac/dc` instead of `normal/fast`: not used by the models) | ✅ (BNetzA) |
+| incentives | ✅ (`06_incentives.py`) | ✅ (`common/src/build_incentives.py`) |
+| final dataset | ⚠️ only the model features in levels (`interim/italy_features_aggregated`, 14 columns), not the full `<country>_dataset` | ✅ (`DE/src/06_build_dataset.py`) |
+| model dataset | ✅ (`IT/src/07`–`09`, completed by `common/src/complete_processed.py`): same 45 columns; the stationarity report confirms the same transformations as the shared rule | ✅ (`DE/src/07_build_model_dataset.py`) |
+| models | ✅ seasonal naive, Elastic Net, LightGBM, Mistral | ✅ seasonal naive, Elastic Net, LightGBM, Mistral |

@@ -4,10 +4,10 @@ Imported by the model scripts in this folder, e.g. baselines.py:
     from evaluation import origins, save_results, ...
 
 EVALUATION DESIGN (common/SCHEMA.md, "Model results")
-- Selection period: forecasts only for months up to TRAIN_END. The 12 months
-  after it are the final hold-out test, untouched until the final forecasts.
+- All the months are used (decided with the partner: no hold-out period).
 - Rolling origin with an expanding window: for each origin T (FIRST_ORIGIN ...
-  TRAIN_END - h) a model may use the data up to T only, and forecasts T + h.
+  LAST_MONTH - h) a model may use the data up to T only, and forecasts T + h
+  (h = 1: 52 forecasts per target, 2022-07 to 2026-10).
 - Every forecast is stored and scored on the SHARE IN LEVELS (percentage
   points), whatever the model predicts internally (e.g. a difference), so
   models working on differences and on levels are compared on the same scale.
@@ -23,11 +23,13 @@ OUTPUT FORMAT (<CC>/results/)
         bias, bias_p                          systematic over/under-forecast
         r2_oos, r2_oos_p                      better than the mean change (random walk + drift)?
         da, da_p                              direction of the change guessed right?
-        dm_stat, dm_p                         every model except the baseline: Diebold-Mariano
-                                              against the seasonal naive
+        dm_abs_stat, dm_abs_p, dm_stat, dm_p  every model except the baseline: Diebold-Mariano
+                                              against the seasonal naive, absolute (main)
+                                              and squared errors
         (definitions in compute_metrics)
     tests_<model>.csv                every model except the baseline: Diebold-Mariano
-        test against the seasonal naive (dm_stat, dm_p; dm_p < 0.05 = significantly better)
+        test against the seasonal naive on absolute (dm_abs_stat, dm_abs_p, main) and
+        squared errors (dm_stat, dm_p); p < 0.05 = significantly better
     rolling_<model>.csv              RMSE over a moving window of ROLLING_WINDOW months
         (main configs only), to see WHEN a model misses
     selection_<model>.csv            models run with A+X / B-X configs: Clark-West tests
@@ -42,7 +44,7 @@ from scipy import stats
 # ------------------------------------------------------------------------------
 # COMMON SETTINGS (the same for every model and country)
 # ------------------------------------------------------------------------------
-TRAIN_END = "2025-10-01"     # last month that can be forecast in the selection phase
+LAST_MONTH = "2026-10-01"    # last month of data: the last month forecast
 FIRST_ORIGIN = "2022-06-01"  # first origin: about 3.5 years of data to learn from
 HORIZON = 1                  # months ahead
 ROLLING_WINDOW = 6           # months in the rolling RMSE
@@ -72,7 +74,7 @@ def load_shares(country: str) -> pd.DataFrame:
     return df.set_index("date").sort_index()[TARGETS]
 
 
-def origins(dates: pd.DatetimeIndex, horizon: int = HORIZON, last_target: str = TRAIN_END) -> list:
+def origins(dates: pd.DatetimeIndex, horizon: int = HORIZON, last_target: str = LAST_MONTH) -> list:
     """Forecast origins T: from FIRST_ORIGIN up to the last T whose T + horizon is <= last_target."""
     last_origin = pd.Timestamp(last_target) - pd.DateOffset(months=horizon)
     return [d for d in dates if pd.Timestamp(FIRST_ORIGIN) <= d <= last_origin]
@@ -145,7 +147,7 @@ def newey_west_mean_test(x: np.ndarray) -> tuple[float, float]:
 
     Monthly errors are autocorrelated: the plain t-test would understate the
     uncertainty. Bartlett weights up to L = floor(4 (n/100)^(2/9)) lags
-    (L = 3 with 40 forecasts). Returns (statistic, p-value).
+    (L = 3 with 52 forecasts). Returns (statistic, p-value).
     """
     x = np.asarray(x, dtype=float)
     n = len(x)
@@ -288,15 +290,26 @@ def rolling_rmse(forecasts: pd.DataFrame, window: int = ROLLING_WINDOW) -> pd.Da
 # ------------------------------------------------------------------------------
 # TESTS ON FORECAST ERRORS (used by the add/remove-one-feature comparison)
 # ------------------------------------------------------------------------------
-def diebold_mariano(e_ref: np.ndarray, e_new: np.ndarray, horizon: int = HORIZON) -> tuple[float, float]:
-    """Is the new model more accurate than the reference? One-sided DM test on squared errors.
+def diebold_mariano(e_ref: np.ndarray, e_new: np.ndarray, horizon: int = HORIZON,
+                    loss: str = "squared") -> tuple[float, float]:
+    """Is the new model more accurate than the reference? One-sided DM test.
 
-    d_t = e_ref^2 - e_new^2 (> 0 when the new model is better). The variance of
+    loss = "squared": d_t = e_ref^2 - e_new^2; loss = "absolute": d_t = |e_ref| - |e_new|
+    (> 0 when the new model is better). The test holds for any loss: its
+    assumptions are on d_t (stationary, finite variance), not on the errors.
+    With a few extreme months the squared loss is dominated by them, and the
+    absolute loss (the same as MAE and MASE) tests the ordinary months too. The variance of
     the mean of d allows for autocorrelation up to horizon - 1, and the
     Harvey-Leybourne-Newbold correction adapts the test to small samples
     (Student t with n - 1 degrees of freedom). Returns (statistic, p-value).
     """
-    d = np.asarray(e_ref) ** 2 - np.asarray(e_new) ** 2
+    e_ref, e_new = np.asarray(e_ref), np.asarray(e_new)
+    if loss == "squared":
+        d = e_ref ** 2 - e_new ** 2
+    elif loss == "absolute":
+        d = np.abs(e_ref) - np.abs(e_new)
+    else:
+        raise ValueError(f"unknown loss {loss!r}")
     n = len(d)
     d_c = d - d.mean()
     # Long-run variance: autocovariances up to lag horizon - 1.
@@ -342,17 +355,23 @@ def test_vs_baseline(forecasts: pd.DataFrame) -> pd.DataFrame:
 
     The two sets of errors are paired month by month (same target, same
     forecast month). The models are not nested in the seasonal naive, so the
-    plain DM test applies. dm_p < 0.05: significantly more accurate than the
-    seasonal naive.
+    plain DM test applies. Two losses:
+        dm_abs_stat, dm_abs_p   absolute errors: the main test, consistent with
+                                MAE / MASE and robust to the few shock months
+        dm_stat, dm_p           squared errors: the check, dominated by those months
+    p < 0.05: significantly more accurate than the seasonal naive.
     """
     rows = []
     keys = ["country", "target", "model", "config"]
     for (country, target, model, config), mine in forecasts.groupby(keys, sort=False):
         ref = load_baseline(country).query("target == @target")
         pair = mine.merge(ref[["date", "error"]], on="date", suffixes=("", "_ref"))
-        stat, p = diebold_mariano(pair["error_ref"].to_numpy(), pair["error"].to_numpy())
+        e_ref, e_new = pair["error_ref"].to_numpy(), pair["error"].to_numpy()
+        abs_stat, abs_p = diebold_mariano(e_ref, e_new, loss="absolute")
+        stat, p = diebold_mariano(e_ref, e_new, loss="squared")
         rows.append({"country": country, "target": target, "model": model, "config": config,
-                     "reference": "seasonal_naive", "n": len(pair), "dm_stat": stat, "dm_p": p})
+                     "reference": "seasonal_naive", "n": len(pair),
+                     "dm_abs_stat": abs_stat, "dm_abs_p": abs_p, "dm_stat": stat, "dm_p": p})
     return pd.DataFrame(rows)
 
 
@@ -414,11 +433,12 @@ def save_results(forecasts: pd.DataFrame, country: str, model_name: str) -> pd.D
     forecasts.round({"y_true": 4, "y_pred": 4, "error": 4}).to_csv(out_dir / f"forecasts_{model_name}.csv", index=False)
 
     # Every model except the baseline itself is tested against the baseline;
-    # dm_stat and dm_p are also added to the metrics, next to the errors.
+    # The DM results are also added to the metrics, next to the errors.
     if model_name != "baselines":
         tests = test_vs_baseline(forecasts)
         tests.round(4).to_csv(out_dir / f"tests_{model_name}.csv", index=False)
-        metrics = metrics.merge(tests[["country", "target", "model", "config", "dm_stat", "dm_p"]],
+        metrics = metrics.merge(tests[["country", "target", "model", "config",
+                                       "dm_abs_stat", "dm_abs_p", "dm_stat", "dm_p"]],
                                 on=["country", "target", "model", "config"])
     metrics.round(4).to_csv(out_dir / f"metrics_{model_name}.csv", index=False)
     rolling_rmse(forecasts).round({"rolling_rmse": 4}).to_csv(out_dir / f"rolling_{model_name}.csv", index=False)
