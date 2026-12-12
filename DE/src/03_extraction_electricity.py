@@ -66,7 +66,7 @@ import pandas as pd
 PUBLIC_TO_DOMESTIC_RATIO = 1.77  # public charging price / household price (Germany)
 HOME_CHARGING_SHARE = 0.72       # share of EV charging done at home (Germany)
 
-# Vehicle consumptions, identical to the Italy pipeline (common/SCHEMA.md).
+# Vehicle consumptions, identical to the Italy pipeline.
 CONS_EV_KWH = 18.0         # BEV, kWh/100 km incl. charging losses
 PHEV_ELECTRIC_SHARE = 0.5  # share of PHEV km driven on electricity (utility factor)
 CONS_PHEV_KWH = 19.0       # PHEV in electric mode, kWh/100 km

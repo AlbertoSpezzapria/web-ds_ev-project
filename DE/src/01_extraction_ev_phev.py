@@ -1,7 +1,7 @@
 """Monthly BEV / plug-in hybrid / hybrid / total car registrations for Germany (source: Ember).
 
-Mirrors IT/src/01_immatricolazioni.py and produces the same columns (see
-common/SCHEMA.md). Ember drivetrains used:
+Mirrors IT/src/01_immatricolazioni.py and produces the same columns.
+Ember drivetrains used:
     "Battery electric" -> bev_*        (BEV)
     "Plug-in hybrid"   -> phev_*       (PHEV, rechargeable from the grid)
     "Hybrid"           -> hev_*        (HEV, full hybrids that can't be plugged in)

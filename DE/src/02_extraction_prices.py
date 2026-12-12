@@ -17,8 +17,8 @@ import pandas as pd
 COUNTRY_CODE = "DE"        # columns in the bulletin are named e.g. "DE_price_with_tax_euro95"
 START_DATE = "2019-01-01"  # same time window as the Italy pipeline
 
-# Average real-world consumption of a B/C-segment car, same values as Italy
-# (common/SCHEMA.md), so the cost per 100 km is comparable between countries.
+# Average real-world consumption of a B/C-segment car, same values as Italy,
+# so the cost per 100 km is comparable between countries.
 CONS_PETROL = 6.5  # l/100 km
 CONS_DIESEL = 5.5  # l/100 km
 
