@@ -1,0 +1,13 @@
+target,feature,ccf_significant_lags,ccf_strongest_lag,ccf_strongest_corr,granger_best_lags,granger_best_p_adj,candidate
+bev_share_diff1,cost_petrol_100km_diff1,,7,-0.127,1,0.9965,False
+phev_share_diff1,cost_petrol_100km_diff1,,6,-0.179,1,0.9965,False
+hev_share_diff1,cost_petrol_100km_diff1,,3,-0.158,1,0.9965,False
+bev_share_diff1,cost_diesel_100km_diff1,,7,-0.124,1,0.9965,False
+phev_share_diff1,cost_diesel_100km_diff1,,12,-0.165,1,0.9965,False
+hev_share_diff1,cost_diesel_100km_diff1,,4,-0.201,4,0.9507,False
+bev_share_diff1,cost_ev_100km_diff1,,10,0.137,1,0.9965,False
+phev_share_diff1,cost_ev_100km_diff1,,3,-0.113,1,0.9965,False
+hev_share_diff1,cost_ev_100km_diff1,,1,-0.243,1,0.8664,False
+bev_share_diff1,charging_points_per_100k_diff2,,4,0.128,1,0.9965,False
+phev_share_diff1,charging_points_per_100k_diff2,,12,0.218,1,0.9965,False
+hev_share_diff1,charging_points_per_100k_diff2,,3,0.19,1,0.9965,False

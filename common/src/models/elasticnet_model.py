@@ -167,8 +167,13 @@ def forecast_all(model_df: pd.DataFrame, shares: pd.DataFrame, country: str) -> 
     all_rows = [r for rows, _ in results for r in rows]
     all_coefs = [c for _, coef_rows in results for c in coef_rows]
 
+    coefs = pd.concat(all_coefs)
+    # Sign stability: share of the fits with a non-zero coefficient whose sign
+    # is opposite to the sign of the mean coefficient (0 = always the same sign).
+    mean_sign = np.sign(coefs.groupby(["target", "config", "feature"])["coef"].transform("mean"))
+    coefs["flipped"] = np.where(coefs["nonzero"], np.sign(coefs["coef"]) != mean_sign, np.nan)
     coef_summary = (
-        pd.concat(all_coefs)
+        coefs
         .groupby(["target", "config", "feature"], sort=False)
         .agg(
             coef_mean=("coef", "mean"),
@@ -176,6 +181,7 @@ def forecast_all(model_df: pd.DataFrame, shares: pd.DataFrame, country: str) -> 
             abs_coef_mean=("abs_coef", "mean"),
             nonzero_share=("nonzero", "mean"),
             top3_share=("top3", "mean"),
+            sign_flip_share=("flipped", "mean"),
         )
         .reset_index()
     )
@@ -186,6 +192,7 @@ def forecast_all(model_df: pd.DataFrame, shares: pd.DataFrame, country: str) -> 
     )
     coef_summary["nonzero_share"] *= 100
     coef_summary["top3_share"] *= 100
+    coef_summary["sign_flip_share"] *= 100
     coef_summary = coef_summary.sort_values(["target", "config", "abs_coef_mean"], ascending=[True, True, False])
     return pd.DataFrame(all_rows), coef_summary
 

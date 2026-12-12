@@ -1,0 +1,7 @@
+country,target,model,config,reference,n,dm_abs_stat,dm_abs_p,dm_stat,dm_p
+IT,bev_share,mistral,A,seasonal_naive,52,2.3334,0.0118,1.9272,0.0298
+IT,bev_share,mistral,B,seasonal_naive,52,-1.1769,0.8776,-1.5959,0.9417
+IT,hev_share,mistral,A,seasonal_naive,52,3.6859,0.0003,2.8117,0.0035
+IT,hev_share,mistral,B,seasonal_naive,52,-0.7639,0.7758,-1.014,0.8423
+IT,phev_share,mistral,A,seasonal_naive,52,2.6339,0.0056,2.893,0.0028
+IT,phev_share,mistral,B,seasonal_naive,52,0.0451,0.4821,0.3673,0.3575
