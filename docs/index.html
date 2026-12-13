@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Forecasting the electric shift: BEV, PHEV and HEV shares in Germany and Italy</title>
+  <meta name="description" content="Interactive results of a web & data science project: one-month-ahead forecasts of the BEV, PHEV and HEV shares of new car registrations in Germany and Italy.">
+  <link rel="stylesheet" href="assets/style.css">
+  <script src="https://cdn.plot.ly/plotly-cartesian-2.35.2.min.js" charset="utf-8"></script>
+  <script src="data/site_data.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#overview">EV share forecasting</a>
+  <nav class="nav" aria-label="Sections">
+    <a href="#overview">Overview</a>
+    <a href="#data">Data</a>
+    <a href="#method">Method</a>
+    <a href="#forecasts">Forecasts</a>
+    <a href="#leaderboard">Leaderboard</a>
+    <a href="#drivers">Drivers</a>
+    <a href="#llm">LLM</a>
+    <a href="#limits">Limits</a>
+  </nav>
+  <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch light / dark theme">◐</button>
+</header>
+
+<main>
+<!-- 1. OVERVIEW ---------------------------------------------------------- -->
+<section id="overview" class="hero">
+  <p class="eyebrow">Web &amp; Data Science · Final project</p>
+  <h1>Can we forecast the electric shift one month ahead?</h1>
+  <p class="lead">
+    We forecast the monthly share of <b>battery-electric (BEV)</b>, <b>plug-in hybrid (PHEV)</b> and
+    <b>hybrid (HEV)</b> cars in new registrations in <b>Germany</b> and <b>Italy</b>, and ask whether
+    fuel and electricity costs, charging points and purchase incentives help beyond the history of the series.
+    Four model families are compared on the same rolling-origin evaluation.
+  </p>
+  <div class="kpis" id="kpis"></div>
+  <div class="takeaways">
+    <h2>Key findings</h2>
+    <ol id="takeaways"></ol>
+  </div>
+</section>
+
+<!-- 2. DATA -------------------------------------------------------------- -->
+<section id="data">
+  <h2 class="section-title"><span>01</span> The data</h2>
+  <p class="intro">
+    Monthly national data from <span id="data-span"></span>. The targets are the shares (%) of new car
+    registrations; the candidate drivers are running costs per 100 km, public charging points per 100k
+    inhabitants and the maximum public purchase grant of each incentive regime.
+  </p>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Registration shares</h3>
+      <div class="controls">
+        <div class="seg" id="data-country" role="group" aria-label="Country"></div>
+        <label class="check"><input type="checkbox" id="data-incentives" checked> show incentive regimes</label>
+      </div>
+    </div>
+    <div class="chart" id="chart-shares" style="height:380px"></div>
+    <div class="chart" id="chart-regimes" style="height:44px"></div>
+    <p class="note">Bottom strip: incentive regimes, coloured by the maximum public BEV grant (stronger blue = higher; grey = none). Hover a regime for its name and amounts.</p>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Candidate drivers, Germany vs Italy</h3>
+      <div class="controls">
+        <select id="driver-select" aria-label="Driver"></select>
+      </div>
+    </div>
+    <div class="chart" id="chart-driver" style="height:320px"></div>
+  </div>
+
+  <div class="sources">
+    <h3>Sources</h3>
+    <ul>
+      <li><b>Registrations by drivetrain:</b> Ember (both countries).</li>
+      <li><b>Petrol and diesel prices:</b> European Commission, Weekly Oil Bulletin.</li>
+      <li><b>Electricity prices:</b> Eurostat half-yearly household prices, made monthly with the HICP electricity index (DE) / ISTAT consumer price index (IT).</li>
+      <li><b>Charging points:</b> Bundesnetzagentur Ladesäulenregister (DE); national charging-point reports (IT).</li>
+      <li><b>Population:</b> Eurostat (DE), ISTAT (IT).</li>
+      <li><b>Incentives:</b> regimes coded by hand from official decrees and press releases (one source per regime in the repository).</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 3. METHOD ------------------------------------------------------------ -->
+<section id="method">
+  <h2 class="section-title"><span>02</span> Method</h2>
+  <p class="intro">
+    Every model is scored the same way: a <b>rolling origin with an expanding window</b>. At each origin
+    month <i>T</i> a model may only use data up to <i>T</i>, and forecasts <i>T</i>&nbsp;+&nbsp;1. Moving <i>T</i>
+    from June 2022 to September 2026 gives <b id="n-fc">52</b> genuine out-of-sample forecasts per target,
+    always scored on the share in levels (percentage points).
+  </p>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Rolling origin, step by step</h3>
+      <div class="controls slider-wrap">
+        <label for="origin-slider">Origin <b id="origin-label"></b></label>
+        <input type="range" id="origin-slider" min="0" max="51" value="0">
+        <button type="button" class="btn" id="origin-play">▶ Play</button>
+      </div>
+    </div>
+    <div class="chart" id="chart-origin" style="height:320px"></div>
+    <p class="note">Germany, BEV share. Solid: data the models may train on. Ring: the month being forecast. Faded: the future, never seen.</p>
+  </div>
+
+  <div class="model-grid">
+    <article class="model-card m-naive">
+      <h4>Seasonal naive</h4>
+      <p>The value of the same month one year earlier. The reference every model must beat: MASE = 1.</p>
+    </article>
+    <article class="model-card m-elasticnet">
+      <h4>Elastic Net</h4>
+      <p>Penalised linear regression on the differenced shares and lagged drivers (lags 1–3), standardised inside each origin.</p>
+    </article>
+    <article class="model-card m-lightgbm">
+      <h4>LightGBM</h4>
+      <p>Gradient-boosted trees on the same features: can capture non-linear effects and interactions.</p>
+    </article>
+    <article class="model-card m-mistral">
+      <h4>Mistral 7B (LLM)</h4>
+      <p>Zero-shot, run locally: the history is written in an anonymised prompt and the model continues the series (LLMTime approach).</p>
+    </article>
+  </div>
+
+  <div class="two-col">
+    <div class="card flat">
+      <h3>Two feature sets</h3>
+      <p><b>Config A</b>: the target's own history (lags 1–3 of the monthly change) and the month of the year.</p>
+      <p><b>Config B</b>: A plus every driver: running costs (petrol, diesel, EV per 100 km), charging points per 100k, incentive amounts and "announced" dummies.</p>
+      <p>Each driver is also tested alone (<b>A + X</b>) and removed from B (<b>B − X</b>), compared with Clark-West tests.</p>
+    </div>
+    <div class="card flat">
+      <h3>Stationarity</h3>
+      <p>ADF and KPSS tests decide how many times each series is differenced (at most once for the targets).</p>
+      <div class="table-wrap"><table class="data-table compact" id="table-stationarity"></table></div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. FORECAST EXPLORER ------------------------------------------------- -->
+<section id="forecasts">
+  <h2 class="section-title"><span>03</span> Forecast explorer</h2>
+  <p class="intro">Pick a country, a target and the models to compare. Hover the chart to read every forecast for a month.</p>
+
+  <div class="filter-row">
+    <div class="seg" id="fx-country" role="group" aria-label="Country"></div>
+    <div class="seg" id="fx-target" role="group" aria-label="Target"></div>
+    <div class="seg" id="fx-config" role="group" aria-label="Feature set"></div>
+    <div class="model-toggles" id="fx-models" role="group" aria-label="Models"></div>
+  </div>
+
+  <div class="card">
+    <h3 id="fx-title">Actual vs forecast</h3>
+    <div class="chart" id="chart-fx" style="height:400px"></div>
+  </div>
+  <div class="two-col wide-left">
+    <div class="card">
+      <h3>Rolling RMSE (6 months)</h3>
+      <p class="note">When do the models miss? Compare the peaks with the incentive regimes in the data section.</p>
+      <div class="chart" id="chart-rolling" style="height:260px"></div>
+    </div>
+    <div class="card">
+      <h3>Scores, this selection</h3>
+      <div class="table-wrap"><table class="data-table" id="table-fx"></table></div>
+      <p class="note">MASE &lt; 1: better than the seasonal naive. DM p: Diebold-Mariano test on absolute errors vs the naive; <span class="sig">●</span> p &lt; 0.05.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 5. LEADERBOARD ------------------------------------------------------- -->
+<section id="leaderboard">
+  <h2 class="section-title"><span>04</span> Leaderboard</h2>
+  <p class="intro">
+    MASE of every model, feature set, country and target (lower is better; 1 = seasonal naive).
+    Blue cells beat the naive, red cells lose to it; <b>●</b> marks a significant Diebold-Mariano test (p &lt; 0.05).
+  </p>
+  <div class="card">
+    <div class="card-head">
+      <h3>MASE heatmap</h3>
+      <div class="controls">
+        <div class="seg" id="lb-test" role="group" aria-label="Diebold-Mariano loss"></div>
+      </div>
+    </div>
+    <div class="scroll-x"><div class="chart" id="chart-heatmap" style="height:420px"></div></div>
+  </div>
+  <div class="card">
+    <div class="card-head">
+      <h3>All metrics</h3>
+      <div class="controls">
+        <div class="seg" id="lb-country" role="group" aria-label="Country"></div>
+        <div class="seg" id="lb-target" role="group" aria-label="Target"></div>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="data-table sortable" id="table-lb"></table></div>
+    <p class="note">Click a column header to sort. Bias: mean error (pp, + = over-forecast). R²<sub>oos</sub>: vs random walk with drift. DA: direction of the change guessed right (%).</p>
+  </div>
+</section>
+
+<!-- 6. DRIVERS ----------------------------------------------------------- -->
+<section id="drivers">
+  <h2 class="section-title"><span>05</span> Do the drivers matter?</h2>
+  <p class="intro" id="drivers-intro"></p>
+
+  <div class="card">
+    <h3>History only (A) vs history + drivers (B)</h3>
+    <p class="note">Each row: one model on one series. The arrow goes from A to B: pointing right means the drivers made the forecast worse.</p>
+    <div class="scroll-x"><div class="chart" id="chart-ab" style="height:520px"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Each driver, tested one at a time</h3>
+      <div class="controls">
+        <div class="seg" id="cw-model" role="group" aria-label="Model"></div>
+        <div class="seg" id="cw-dir" role="group" aria-label="Test"></div>
+      </div>
+    </div>
+    <p class="note">Clark-West p-values (Benjamini-Hochberg adjusted). "Add": does A + X beat A? "Remove": does B beat B − X? Only cells below 0.05 would count as evidence.</p>
+    <div class="scroll-x"><div class="chart" id="chart-cw" style="height:380px"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>What the models lean on (config B)</h3>
+      <div class="controls">
+        <div class="seg" id="imp-country" role="group" aria-label="Country"></div>
+        <div class="seg" id="imp-target" role="group" aria-label="Target"></div>
+      </div>
+    </div>
+    <div class="two-col">
+      <div><h4 class="sub">LightGBM: share of total gain</h4><div class="chart" id="chart-imp" style="height:380px"></div></div>
+      <div><h4 class="sub">Elastic Net: mean |standardised coefficient|</h4><div class="chart" id="chart-coef" style="height:380px"></div></div>
+    </div>
+    <p class="note">Averaged over the 52 origins. Δ = monthly change, Δ² = change of the change; (t−k) = value k months before the forecast month.</p>
+  </div>
+
+  <div class="card">
+    <h3>Pre-tests: Granger causality and cross-correlation</h3>
+    <div class="filter-row inline">
+      <div class="seg" id="pre-country" role="group" aria-label="Country"></div>
+    </div>
+    <div class="table-wrap"><table class="data-table" id="table-pre"></table></div>
+  </div>
+</section>
+
+<!-- 7. LLM --------------------------------------------------------------- -->
+<section id="llm">
+  <h2 class="section-title"><span>06</span> Can a language model forecast?</h2>
+  <p class="intro" id="llm-intro"></p>
+  <div class="two-col">
+    <div class="card">
+      <h3>The prompt (anonymised)</h3>
+      <p class="note">No country, no year, no real names: values are rescaled so the model cannot recall published statistics. Germany, BEV, first origin, config A (rows shortened).</p>
+      <pre class="prompt" id="prompt"></pre>
+    </div>
+    <div class="card">
+      <h3>Mistral vs the best ML model</h3>
+      <div class="chart" id="chart-llm" style="height:380px"></div>
+      <p class="note" id="llm-fallback"></p>
+    </div>
+  </div>
+</section>
+
+<!-- 8. LIMITS ------------------------------------------------------------ -->
+<section id="limits">
+  <h2 class="section-title"><span>07</span> Limitations &amp; reproducibility</h2>
+  <div class="two-col">
+    <div class="card flat">
+      <h3>Limitations</h3>
+      <ul class="plain">
+        <li><b>Small test sample.</b> 52 forecasts per series: the Diebold-Mariano and Clark-West tests have limited power, so "no evidence" is not proof that a driver has no effect.</li>
+        <li><b>One horizon.</b> Only one month ahead; drivers like costs or charging points may matter more at longer horizons.</li>
+        <li><b>No hold-out.</b> All months are used both for the stationarity choices and for evaluation, so those choices see the whole sample.</li>
+        <li><b>Structural breaks.</b> Sudden policy changes (e.g. the end of the German Umweltbonus in December 2023) are hard for any model fitted on the past.</li>
+        <li><b>National aggregates.</b> Monthly country totals hide regional and segment effects; incentive regimes are simplified to the maximum public grant.</li>
+        <li><b>One LLM.</b> A single 7B model, zero-shot, deterministic: other models or prompts may do better.</li>
+      </ul>
+    </div>
+    <div class="card flat">
+      <h3>Reproduce it</h3>
+      <p>All code, data and results are in the public repository.</p>
+      <p><a class="btn primary" href="https://github.com/AlbertoSpezzapria/web-ds_ev-project" target="_blank" rel="noopener">GitHub repository ↗</a></p>
+<pre class="code"># models (from the repository root, both countries)
+.venv/bin/python common/src/models/baselines.py --country DE
+.venv/bin/python common/src/models/elasticnet_model.py --country DE
+.venv/bin/python common/src/models/lightgbm_model.py --country DE
+ollama serve &amp;  # Mistral runs locally
+.venv/bin/python common/src/models/mistral_model.py --country DE
+
+# rebuild the data of this website
+.venv/bin/python docs/scripts/export_data.py</pre>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="footer">
+  <p>Web &amp; Data Science project · Germany and Italy · data to <span id="footer-last"></span>.</p>
+</footer>
+
+<script src="assets/app.js"></script>
+</body>
+</html>
