@@ -88,8 +88,8 @@ section { padding: 4.5rem 0 1rem; }
 /* hero --------------------------------------------------------------------- */
 .hero { padding-top: 4rem; }
 .eyebrow { text-transform: uppercase; letter-spacing: .08em; font-size: .78rem; color: var(--text-tertiary); font-weight: 600; }
-.hero h1 { font-size: clamp(2rem, 4.5vw, 3.2rem); letter-spacing: -.02em; max-width: 20ch; }
-.lead { font-size: 1.12rem; color: var(--text-secondary); max-width: 70ch; }
+.hero h1 { font-size: clamp(2rem, 4.5vw, 3.2rem); letter-spacing: -.02em; }
+.lead { font-size: 1.12rem; color: var(--text-secondary); }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; margin: 2rem 0; }
 .kpi {
   background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius);
@@ -106,7 +106,7 @@ section { padding: 4.5rem 0 1rem; }
 /* sections ----------------------------------------------------------------- */
 .section-title { font-size: clamp(1.5rem, 3vw, 2.1rem); letter-spacing: -.01em; display: flex; gap: .8rem; align-items: baseline; }
 .section-title span { font-size: .9rem; color: var(--text-tertiary); font-variant-numeric: tabular-nums; font-weight: 600; }
-.intro { color: var(--text-secondary); max-width: 75ch; margin-bottom: 1.5rem; }
+.intro { color: var(--text-secondary); margin-bottom: 1.5rem; }
 
 .card {
   background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius);
