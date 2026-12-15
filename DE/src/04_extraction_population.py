@@ -1,6 +1,6 @@
 """Monthly population of Germany (source: Eurostat demo_pjan, population on 1 January).
 
-Same output as IT/src/05_popolazione.py (see common/SCHEMA.md). Italy has
+Same output as IT/src/05_popolazione.py. Italy has
 monthly ISTAT figures; Eurostat only gives Germany's population on 1 January
 of each year, so the monthly series is built in two steps:
   - between two published 1 January values: linear interpolation;

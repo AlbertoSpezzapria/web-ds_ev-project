@@ -30,8 +30,7 @@ not stations: a station with 2 sockets counts as 2.
 Normal points (Normalladepunkte, AC up to 22 kW) = total - fast; fast points
 (Schnellladepunkte) are those above 22 kW, mostly DC.
 
-Output: DE/interim/germany_charging_points.(parquet|csv), same columns as Italy
-(common/SCHEMA.md):
+Output: DE/interim/germany_charging_points.(parquet|csv), same columns as Italy:
     date, charging_points_normal, charging_points_fast, source,
     charging_points_total, is_interpolated, population,
     charging_points_per_100k, charging_points_normal_per_100k, charging_points_fast_per_100k
