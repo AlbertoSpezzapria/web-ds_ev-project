@@ -4,20 +4,20 @@
 
 const D = window.SITE_DATA;
 const C = D.countries;
-const COUNTRIES = ["DE", "IT"];
+const COUNTRIES = ["IT", "DE"];
 const COUNTRY_NAMES = { DE: "Germany", IT: "Italy" };
 const TARGETS = ["bev_share", "phev_share", "hev_share"];
 const TARGET_NAMES = { bev_share: "BEV", phev_share: "PHEV", hev_share: "HEV" };
 const MODELS = ["seasonal_naive", "elasticnet", "lightgbm", "mistral"];
 const ML_MODELS = ["elasticnet", "lightgbm"];
-const MODEL_NAMES = { seasonal_naive: "Seasonal naive", elasticnet: "Elastic Net", lightgbm: "LightGBM", mistral: "Mistral 7B" };
+const MODEL_NAMES = { seasonal_naive: "Seasonal Naive", elasticnet: "ElasticNet", lightgbm: "LightGBM", mistral: "Mistral 7B" };
 const MODEL_VAR = { seasonal_naive: "--baseline", elasticnet: "--series-1", lightgbm: "--series-2", mistral: "--series-3" };
 const TARGET_VAR = { bev_share: "--series-1", phev_share: "--series-2", hev_share: "--series-3" };
 const COUNTRY_VAR = { DE: "--series-1", IT: "--series-2" };
 const DRIVERS = {
-  cost_petrol_100km: ["Petrol cost per 100 km", "EUR"],
-  cost_diesel_100km: ["Diesel cost per 100 km", "EUR"],
-  cost_ev_100km: ["EV charging cost per 100 km", "EUR"],
+  cost_petrol_100km: ["Petrol running cost per 100 km", "EUR"],
+  cost_diesel_100km: ["Diesel running cost per 100 km", "EUR"],
+  cost_ev_100km: ["BEV running cost per 100 km", "EUR"],
   charging_points_per_100k: ["Public charging points per 100k inhabitants", "points"],
   incentive_amount_bev: ["Max public grant, BEV", "EUR"],
   incentive_amount_phev: ["Max public grant, PHEV", "EUR"],
@@ -25,7 +25,7 @@ const DRIVERS = {
 };
 const FEATURE_BASE = {
   bev_share: "BEV share", phev_share: "PHEV share", hev_share: "HEV share",
-  cost_petrol_100km: "Petrol cost", cost_diesel_100km: "Diesel cost", cost_ev_100km: "EV cost",
+  cost_petrol_100km: "Petrol cost", cost_diesel_100km: "Diesel cost", cost_ev_100km: "BEV cost",
   charging_points_per_100k: "Charging points",
   incentive_amount_bev: "Grant BEV", incentive_amount_phev: "Grant PHEV", incentive_amount_hev: "Grant HEV",
   incentive_announced_bev: "Announced BEV", incentive_announced_phev: "Announced PHEV", incentive_announced_hev: "Announced HEV",
@@ -145,6 +145,22 @@ const MAIN_METRICS = ALL_METRICS.filter((m) => ["none", "A", "B"].includes(m.con
 const metric = (cc, target, model, config) =>
   ALL_METRICS.find((m) => m.country === cc && m.target === target && m.model === model && m.config === (model === "seasonal_naive" ? "none" : config));
 
+/** Share (%) of the total squared error produced by the three worst months. */
+function top3Share(cc, target, model, config) {
+  const cfg = model === "seasonal_naive" ? "none" : config;
+  const sq = C[cc].forecasts.filter((f) => f.target === target && f.model === model && f.config === cfg)
+    .map((f) => f.error ** 2).sort((a, b) => b - a);
+  const total = sq.reduce((s, v) => s + v, 0);
+  return total ? (100 * (sq[0] + sq[1] + sq[2])) / total : null;
+}
+
+/** Dotted vertical lines at the start of every incentive regime after `from` (YYYY-MM). */
+function incentiveLines(cc, from) {
+  const starts = [...new Set(regimesInRange(cc).map((r) => r.active_from.slice(0, 7)))].filter((d) => d >= from);
+  return starts.map((d) => ({ type: "line", x0: d + "-01", x1: d + "-01", yref: "paper", y0: 0, y1: 1, layer: "below",
+                              line: { color: css("--axis"), width: 1, dash: "dot" } }));
+}
+
 function modelLabel(model, config) {
   return model === "seasonal_naive" ? MODEL_NAMES[model] : `${MODEL_NAMES[model]} · ${config}`;
 }
@@ -175,39 +191,46 @@ const FACTS = (() => {
   const drivers = [...new Set(selection.map((s) => s.feature))];
   const sigDrivers = [...new Set(selection.filter((s) => s.evidence && s.evidence !== "none").map((s) => s.feature))];
   const mistral = series.map(({ cc, t }) => ({ cc, t, a: metric(cc, t, "mistral", "A"), b: metric(cc, t, "mistral", "B") }));
-  return { series, best, mlBest, abPairs, selection, drivers, sigDrivers, mistral };
+  const trained = MAIN_METRICS.filter((m) => ML_MODELS.includes(m.model));
+  const r2 = trained.map((m) => m.r2_oos);
+  const univariateBest = mlBest.filter((m) => m.config === "A").length;
+  const top3DE = trained.filter((m) => m.country === "DE").map((m) => top3Share("DE", m.target, m.model, m.config));
+  const top3IT = trained.filter((m) => m.country === "IT").map((m) => top3Share("IT", m.target, m.model, m.config));
+  const featCount = Object.fromEntries(COUNTRIES.map((cc) => [cc, new Set(C[cc].selection.map((x) => x.feature)).size]));
+  return { series, best, mlBest, abPairs, selection, drivers, sigDrivers, mistral, trained, r2, univariateBest, top3DE, top3IT, featCount };
 })();
 
 // ---------------------------------------------------------------------------
 // 1. overview
 // ---------------------------------------------------------------------------
 function renderOverview() {
-  const { best, abPairs, drivers, sigDrivers, mistral, mlBest } = FACTS;
-  const avgGain = 1 - best.reduce((s, b) => s + b.mase, 0) / best.length;
-  const mlWins = best.filter((b) => ML_MODELS.includes(b.model)).length;
+  const { mlBest, sigDrivers, featCount, r2, univariateBest, top3DE, top3IT, mistral } = FACTS;
+  const range = [Math.min(...mlBest.map((m) => m.mase)), Math.max(...mlBest.map((m) => m.mase))];
+  const mlSig = mlBest.filter((m) => isSig(m.dm_abs_p)).length;
+  const r2Max = Math.max(...r2), r2Neg = r2.filter((v) => v < 0).length;
+  const shock = [Math.min(...top3DE), Math.max(...top3DE)], shockIT = [Math.min(...top3IT), Math.max(...top3IT)];
+  const featLabel = COUNTRIES.map((cc) => `${featCount[cc]} in ${COUNTRY_NAMES[cc]}`).join(", ");
   const kpis = [
-    [String(D.meta.n_forecasts), `out-of-sample months per series (${monthLabel(D.meta.first_forecast)} – ${monthLabel(D.meta.last_month)})`],
-    [`−${Math.round(avgGain * 100)}%`, "average error vs the seasonal naive, best model per series (1 − MASE)"],
-    [`${mlWins} / ${best.length}`, "series where a machine-learning model (Elastic Net or LightGBM) is the best"],
-    [`${sigDrivers.length} / ${drivers.length}`, "drivers with significant out-of-sample evidence (Clark-West, adjusted)"],
+    [String(D.meta.n_forecasts), `out-of-sample forecasts per series (${monthLabel(D.meta.first_forecast)} – ${monthLabel(D.meta.last_month)})`],
+    [`${fmt(range[0])}–${fmt(range[1])}`, "MASE of the best trained model per series (below 1 = better than the Seasonal Naive)"],
+    [`≤ ${fmt(r2Max)}`, "R²oos against a random walk with drift: little gain over \"last value plus trend\""],
+    [`${sigDrivers.length}`, `exogenous features with significant evidence after BH correction (${featLabel})`],
+    [`${Math.round(shock[0])}–${Math.round(shock[1])}%`, "of the German squared error comes from just three months"],
   ];
   $("kpis").replaceChildren(...kpis.map(([v, l]) => el("div", { class: "kpi" }, el("div", { class: "value" }, v), el("div", { class: "label" }, l))));
 
-  const mlSig = mlBest.filter((m) => isSig(m.dm_abs_p)).length;
-  const range = [Math.min(...mlBest.map((m) => m.mase)), Math.max(...mlBest.map((m) => m.mase))];
-  const mlPairs = abPairs.filter((p) => ML_MODELS.includes(p.model));
-  const aWins = mlPairs.filter((p) => p.a <= p.b).length;
-  const mA = mistral.map((m) => m.a.mase), mWorse = mistral.filter((m) => m.b.mase > m.a.mase).length;
-  const hardest = by(best, "mae", false)[0];
+  const mA = mistral.map((m) => m.a.mase);
   const items = [
-    ["Machine learning beats the naive benchmark everywhere. ",
-     `The best Elastic Net or LightGBM model reaches a MASE between ${fmt(range[0])} and ${fmt(range[1])} on all six series, significantly better than the seasonal naive (Diebold-Mariano, p < 0.05) in ${mlSig} of 6.`],
-    ["History is enough at one month. ",
-     `Adding the drivers (config B) did not help in ${aWins} of ${mlPairs.length} model–series pairs, and no driver shows significant evidence in the Clark-West tests (${sigDrivers.length} of ${drivers.length}).`],
-    ["A zero-shot LLM is only slightly better than naive. ",
-     `Mistral 7B with history only scores a MASE of ${fmt(Math.min(...mA))}–${fmt(Math.max(...mA))}; giving it the drivers made it worse in ${mWorse} of 6 series.`],
-    [`${COUNTRY_NAMES[hardest.cc]}'s ${TARGET_NAMES[hardest.t]} share is the hardest series. `,
-     `Even the best model misses by ${fmt(hardest.mae)} percentage points on average, as policy shocks dominate month-to-month changes.`],
+    ["Trained models beat the Seasonal Naive. ",
+     `The best ElasticNet or LightGBM model reaches a MASE of ${fmt(range[0])}–${fmt(range[1])}, significantly better than the benchmark in ${mlSig} of 6 series (Diebold-Mariano on absolute errors).`],
+    ["But they barely beat a random walk with drift. ",
+     `R²oos is at most ${fmt(r2Max)} and negative in ${r2Neg} of ${r2.length} trained configurations: most of the gain comes from starting at the last observed value.`],
+    ["History is enough one month ahead. ",
+     `The best model is univariate (A) in ${univariateBest} of 6 series, and no running-cost, charging or incentive feature passes the Clark-West test after Benjamini-Hochberg correction.`],
+    ["A few policy shocks dominate the German errors. ",
+     `The three worst months carry ${Math.round(shock[0])}–${Math.round(shock[1])}% of the squared error of the German trained models, against ${Math.round(shockIT[0])}–${Math.round(shockIT[1])}% in Italy (about 29% expected for Gaussian errors).`],
+    ["A prompted 7B LLM repeats last year's value. ",
+     `Mistral scores a MASE of ${fmt(Math.min(...mA))}–${fmt(Math.max(...mA))}, close to the Seasonal Naive it implicitly copies; adding the features to the prompt mostly makes it worse.`],
   ];
   $("takeaways").replaceChildren(...items.map(([b, t]) => el("li", {}, el("b", {}, b), t)));
   $("footer-last").textContent = monthLabel(D.meta.last_month);
@@ -216,7 +239,7 @@ function renderOverview() {
 // ---------------------------------------------------------------------------
 // 2. data
 // ---------------------------------------------------------------------------
-const dataState = { country: "DE", incentives: true };
+const dataState = { country: "IT", incentives: true };
 
 function regimeColor(amount, max) {
   if (!amount) return css("--grid");
@@ -330,16 +353,6 @@ function setupMethod() {
       if (originIdx >= FC_DATES.length - 1) { clearInterval(playTimer); playTimer = null; $("origin-play").textContent = "▶ Play"; }
     }, 180);
   });
-  // stationarity table: differencing order per series, both countries
-  const rows = C.DE.stationarity.map((r) => {
-    const it = C.IT.stationarity.find((x) => x.feature === r.feature) || {};
-    return { feature: prettyFeature(r.feature), de: r.diff_order, it: it.diff_order, adf_de: r.adf_p_levels, adf_it: it.adf_p_levels };
-  });
-  table("table-stationarity", [
-    { key: "feature", label: "Series", left: true },
-    { key: "adf_de", label: "ADF p DE", fmt: fmtP }, { key: "de", label: "d DE" },
-    { key: "adf_it", label: "ADF p IT", fmt: fmtP }, { key: "it", label: "d IT" },
-  ], rows);
 }
 
 // ---------------------------------------------------------------------------
@@ -373,8 +386,8 @@ function renderForecasts() {
   draw("chart-fx", traces, layout({
     hovermode: "x unified", yaxis: { ticksuffix: "%", title: { text: `${TARGET_NAMES[t]} share (%)` } },
     xaxis: { hoverformat: "%b %Y" },
-    shapes: [{ type: "line", x0: D.meta.first_forecast + "-01", x1: D.meta.first_forecast + "-01", yref: "paper", y0: 0, y1: 1,
-               line: { color: css("--text-tertiary"), width: 1, dash: "dot" } }],
+    shapes: [...incentiveLines(cc, lv[0].date), { type: "line", x0: D.meta.first_forecast + "-01", x1: D.meta.first_forecast + "-01", yref: "paper", y0: 0, y1: 1,
+               line: { color: css("--text-tertiary"), width: 1.5, dash: "dash" } }],
     annotations: [{ x: D.meta.first_forecast + "-01", y: 1, yref: "paper", text: "first forecast", showarrow: false, xanchor: "left", xshift: 4,
                     font: { size: 11, color: css("--text-tertiary") } }],
   }));
@@ -385,15 +398,17 @@ function renderForecasts() {
     const rows = rolling.filter((r) => r.target === t && r.model === m && r.config === cfg && r.rolling_rmse !== null);
     return { x: rows.map((r) => r.date + "-01"), y: rows.map((r) => r.rolling_rmse), name: modelLabel(m, config), mode: "lines",
              line: { color: css(MODEL_VAR[m]), width: 2, dash: m === "seasonal_naive" ? "dash" : "solid" }, hovertemplate: "%{y:.2f} pp" };
-  }), layout({ hovermode: "x unified", showlegend: false, yaxis: { title: { text: "RMSE (pp)" }, rangemode: "tozero" }, xaxis: { hoverformat: "%b %Y" } }));
+  }), layout({ hovermode: "x unified", showlegend: false, shapes: incentiveLines(cc, D.meta.first_forecast),
+               yaxis: { title: { text: "RMSE (pp)" }, rangemode: "tozero" }, xaxis: { hoverformat: "%b %Y" } }));
 
-  const rows = MODELS.filter((m) => fx.models.has(m)).map((m) => ({ model: m, ...metric(cc, t, m, config) }));
+  const rows = MODELS.filter((m) => fx.models.has(m)).map((m) => ({ model: m, ...metric(cc, t, m, config), top3: top3Share(cc, t, m, config) }));
   const bestMase = Math.min(...rows.map((r) => r.mase));
   rows.forEach((r) => { if (r.mase === bestMase) r._class = "best"; });
   table("table-fx", [
     { key: "model", label: "Model", left: true, fmt: (m) => el("span", {}, el("span", { class: "swatch", style: `background:${css(MODEL_VAR[m])}` }), modelLabel(m, config)) },
     { key: "mae", label: "MAE", fmt: (v) => fmt(v) }, { key: "rmse", label: "RMSE", fmt: (v) => fmt(v) },
-    { key: "mase", label: "MASE", fmt: (v) => fmt(v) }, { key: "bias", label: "Bias", fmt: (v) => fmt(v) },
+    { key: "mase", label: "MASE", fmt: (v) => fmt(v) }, { key: "r2_oos", label: "R²oos", fmt: (v) => fmt(v) },
+    { key: "top3", label: "Top 3", fmt: (v) => fmt(v, 0) + "%" },
     { key: "dm_abs_p", label: "DM p", fmt: (v) => (v === undefined || v === null ? "ref." : el("span", {}, fmtP(v), sigMark(v))) },
   ], rows);
 }
@@ -401,7 +416,7 @@ function renderForecasts() {
 function setupForecasts() {
   segmented("fx-country", COUNTRIES.map((c) => [c, COUNTRY_NAMES[c]]), fx.country, (v) => { fx.country = v; renderForecasts(); });
   segmented("fx-target", TARGETS.map((t) => [t, TARGET_NAMES[t]]), fx.target, (v) => { fx.target = v; renderForecasts(); });
-  segmented("fx-config", [["A", "A · history"], ["B", "B · + drivers"]], fx.config, (v) => { fx.config = v; renderForecasts(); });
+  segmented("fx-config", [["A", "A · history"], ["B", "B · + features"]], fx.config, (v) => { fx.config = v; renderForecasts(); });
   const box = $("fx-models");
   MODELS.forEach((m) => {
     const input = el("input", { type: "checkbox" });
@@ -419,32 +434,41 @@ function paintKeys() {
 // ---------------------------------------------------------------------------
 // 5. leaderboard
 // ---------------------------------------------------------------------------
-const lb = { test: "dm_abs_p", country: "all", target: "all", sort: { key: "mase", asc: true } };
+const lb = { metric: "mase", test: "dm_abs_p", country: "all", target: "all", sort: { key: "mase", asc: true } };
 const LB_ROWS = [["seasonal_naive", "none"], ["elasticnet", "A"], ["elasticnet", "B"], ["lightgbm", "A"], ["lightgbm", "B"], ["mistral", "A"], ["mistral", "B"]];
 
 function renderHeatmap() {
+  const isMase = lb.metric === "mase";
   const cols = FACTS.series;
   const colLabels = cols.map(({ cc, t }) => `${cc} · ${TARGET_NAMES[t]}`);
   const rowLabels = LB_ROWS.map(([m, c]) => modelLabel(m, c));
+  // MASE: 1 = benchmark, lower is better. R2oos: 0 = benchmark, higher is better; colours clipped to [-1, 1]
+  const goodness = (r) => (isMase ? 1 - r.mase : Math.max(-1, Math.min(1, r.r2_oos)));
+  // R2oos: mark only a positive R2 with Clark-West p < 0.05 (a small p on a negative R2 is not a gain)
+  const pOf = (r) => (isMase ? r[lb.test] : r.r2_oos > 0 ? r.r2_oos_p : null);
   const z = [], hover = [], annotations = [];
   LB_ROWS.forEach(([m, c], i) => {
     z.push([]); hover.push([]);
     cols.forEach(({ cc, t }, j) => {
       const r = metric(cc, t, m, c);
-      z[i].push(r.mase);
-      const p = r[lb.test];
-      hover[i].push(`<b>${rowLabels[i]}</b><br>${COUNTRY_NAMES[cc]} · ${TARGET_NAMES[t]}<br>MASE ${fmt(r.mase)} · MAE ${fmt(r.mae)} pp` +
-                     (p === undefined || p === null ? "<br>reference" : `<br>DM p ${fmtP(p)}`));
-      const strong = Math.abs(r.mase - 1) > 0.6;  // white text only on the deepest cells
-      annotations.push({ x: colLabels[j], y: rowLabels[i], text: fmt(r.mase) + (isSig(p) ? " ●" : ""), showarrow: false,
+      const p = pOf(r);
+      z[i].push(goodness(r));
+      hover[i].push(`<b>${rowLabels[i]}</b><br>${COUNTRY_NAMES[cc]} · ${TARGET_NAMES[t]}<br>MASE ${fmt(r.mase)} · R²oos ${fmt(r.r2_oos)} · MAE ${fmt(r.mae)} pp` +
+                     (p === undefined || p === null ? "" : `<br>${isMase ? "DM" : "Clark-West"} p ${fmtP(p)}`));
+      const strong = Math.abs(goodness(r)) > 0.6;  // white text only on the deepest cells
+      annotations.push({ x: colLabels[j], y: rowLabels[i], text: fmt(isMase ? r.mase : r.r2_oos) + (isSig(p) ? " ●" : ""), showarrow: false,
                          font: { size: 12, color: strong ? "#ffffff" : css("--text-primary") } });
     });
   });
+  $("lb-title").textContent = isMase ? "MASE: vs the Seasonal Naive" : "R²oos: vs a random walk with drift";
+  $("lb-note").textContent = isMase
+    ? "● Diebold-Mariano p < 0.05 (HLN-corrected, one-sided). On squared errors several German models lose significance: the squared loss is dominated by a few shock months."
+    : "Colours clipped at −1. ● positive and Clark-West p < 0.05 against the drift benchmark. Almost all trained models are at or below zero: they gain on the Seasonal Naive mostly by starting from the last observed value.";
+  $("lb-test").style.display = isMase ? "" : "none";
   draw("chart-heatmap", [{
-    type: "heatmap", x: colLabels, y: rowLabels, z, zmin: 0, zmax: 2, xgap: 2, ygap: 2,
-    colorscale: [[0, css("--div-good")], [0.5, css("--div-mid")], [1, css("--div-bad")]],
-    text: hover, hovertemplate: "%{text}<extra></extra>",
-    colorbar: { title: { text: "MASE", side: "right" }, thickness: 10, outlinewidth: 0, tickvals: [0, 0.5, 1, 1.5, 2], tickfont: { color: css("--text-secondary") } },
+    type: "heatmap", x: colLabels, y: rowLabels, z, zmin: -1, zmax: 1, xgap: 2, ygap: 2,
+    colorscale: [[0, css("--div-bad")], [0.5, css("--div-mid")], [1, css("--div-good")]],
+    text: hover, hovertemplate: "%{text}<extra></extra>", showscale: false,
   }], layout({ showlegend: false, annotations, margin: { l: 130, r: 10, t: 8, b: 40 },
               yaxis: { autorange: "reversed", showgrid: false, linecolor: "rgba(0,0,0,0)" }, xaxis: { showgrid: false, side: "bottom", linecolor: "rgba(0,0,0,0)" } }));
 }
@@ -469,6 +493,7 @@ function renderLbTable() {
 }
 
 function setupLeaderboard() {
+  segmented("lb-metric", [["mase", "MASE"], ["r2", "R²oos"]], lb.metric, (v) => { lb.metric = v; renderHeatmap(); });
   segmented("lb-test", [["dm_abs_p", "DM: absolute errors"], ["dm_p", "DM: squared errors"]], lb.test, (v) => { lb.test = v; renderHeatmap(); renderLbTable(); });
   segmented("lb-country", [["all", "All"], ...COUNTRIES.map((c) => [c, c])], lb.country, (v) => { lb.country = v; renderLbTable(); });
   segmented("lb-target", [["all", "All"], ...TARGETS.map((t) => [t, TARGET_NAMES[t]])], lb.target, (v) => { lb.target = v; renderLbTable(); });
@@ -477,7 +502,7 @@ function setupLeaderboard() {
 // ---------------------------------------------------------------------------
 // 6. drivers
 // ---------------------------------------------------------------------------
-const drv = { cwModel: "lightgbm", cwDir: "add", impCountry: "DE", impTarget: "bev_share", preCountry: "DE" };
+const drv = { cwModel: "lightgbm", cwDir: "add", impCountry: "IT", impTarget: "hev_share" };
 
 function renderAB() {
   const pairs = FACTS.abPairs;
@@ -486,14 +511,14 @@ function renderAB() {
     const x = [], y = [];
     pairs.forEach((p, i) => { if ((p.b > p.a) === worse) { x.push(p.a, p.b, null); y.push(labels[i], labels[i], null); } });
     return { x, y, mode: "lines", line: { color: css(worse ? "--div-bad" : "--div-good"), width: 2 }, hoverinfo: "skip",
-             name: worse ? "drivers made it worse" : "drivers helped" };
+             name: worse ? "features made it worse" : "features helped" };
   };
   draw("chart-ab", [
     seg(true), seg(false),
     { x: pairs.map((p) => p.a), y: labels, mode: "markers", name: "A · history only",
       marker: { symbol: "circle-open", size: 9, color: css("--text-primary"), line: { width: 2 } },
       customdata: pairs.map((p) => fmt(p.aMae)), hovertemplate: "A: MASE %{x:.2f} · MAE %{customdata}<extra></extra>" },
-    { x: pairs.map((p) => p.b), y: labels, mode: "markers", name: "B · + drivers",
+    { x: pairs.map((p) => p.b), y: labels, mode: "markers", name: "B · + features",
       marker: { size: 9, color: pairs.map((p) => css(p.b > p.a ? "--div-bad" : "--div-good")), line: { color: css("--surface-1"), width: 2 } },
       customdata: pairs.map((p) => fmt(p.bMae)), hovertemplate: "B: MASE %{x:.2f} · MAE %{customdata}<extra></extra>" },
   ], layout({
@@ -523,6 +548,14 @@ function renderCW() {
     });
     z.push(zr); text.push(tr);
   });
+  const summary = COUNTRIES.map((cc) => {
+    const rows = sel.filter((s) => s.country === cc);
+    const testable = rows.filter((s) => typeof s.cw_add_p === "number").length;
+    const nAdd = rows.filter((s) => isSig(s.cw_add_p)).length, nRem = rows.filter((s) => isSig(s.cw_remove_p)).length;
+    const minAdj = Math.min(...rows.flatMap((s) => [s.cw_add_p_adj, s.cw_remove_p_adj]).filter((v) => typeof v === "number"));
+    return `${COUNTRY_NAMES[cc]}: ${nAdd} add / ${nRem} remove raw p < 0.05 out of ${testable} (${fmt(testable * 0.05, 1)} expected by chance), smallest adjusted p ${fmtP(minAdj)}`;
+  });
+  $("cw-summary").textContent = `${MODEL_NAMES[drv.cwModel]}. ${summary.join(". ")}.`;
   draw("chart-cw", [{
     type: "heatmap", x: colLabels, y: features.map(prettyFeature), z, text, zmin: 0, zmax: 1, xgap: 2, ygap: 2, hoverongaps: false,
     colorscale: [[0, css("--seq-4")], [0.05, css("--seq-3")], [0.0501, css("--seq-2")], [0.2, css("--seq-1")], [1, css("--surface-2")]],
@@ -549,30 +582,22 @@ function renderImportance() {
   }], layout({ showlegend: false, bargap: 0.35, margin: { l: 150, r: 16, t: 8, b: 36 }, yaxis: { showgrid: false } }));
 }
 
-function renderPretests() {
-  const rows = C[drv.preCountry].pretests.map((r) => ({ ...r, targetName: prettyFeature(r.target), featureName: prettyFeature(r.feature) }));
-  table("table-pre", [
-    { key: "targetName", label: "Target", left: true }, { key: "featureName", label: "Driver", left: true },
-    { key: "ccf_significant_lags", label: "CCF sig. lags", fmt: (v) => v ?? "none" },
-    { key: "ccf_strongest_lag", label: "Strongest lag" }, { key: "ccf_strongest_corr", label: "Corr", fmt: (v) => fmt(v) },
-    { key: "granger_best_lags", label: "Granger lags" }, { key: "granger_best_p_adj", label: "Granger adj. p", fmt: fmtP },
-    { key: "candidate", label: "Candidate", fmt: (v) => el("span", { class: "pill" + (v ? " yes" : "") }, v ? "yes" : "no") },
-  ], rows);
-}
-
 function setupDrivers() {
   const { abPairs, drivers, sigDrivers } = FACTS;
   const ml = abPairs.filter((p) => ML_MODELS.includes(p.model));
   const better = ml.filter((p) => p.b < p.a).length;
+  const perCountry = COUNTRIES.map((cc) => {
+    const p = ml.filter((x) => x.cc === cc);
+    return `${p.filter((x) => x.bMae < x.aMae).length} of ${p.length} pairs in ${COUNTRY_NAMES[cc]}`;
+  });
   $("drivers-intro").textContent =
-    `In-sample, some drivers look related to the shares (pre-tests below). Out of sample, the picture changes: for Elastic Net and LightGBM ` +
-    `the full feature set B beat history-only A in ${better} of ${ml.length} cases, and ${sigDrivers.length} of ${drivers.length} drivers pass the ` +
-    `Clark-West test after correction for multiple testing. At one month ahead, the recent dynamics of the share carry almost all the predictable signal.`;
-  segmented("cw-model", [["lightgbm", "LightGBM"], ["elasticnet", "Elastic Net"]], drv.cwModel, (v) => { drv.cwModel = v; renderCW(); });
+    `Going from A to B lowers the MAE of ElasticNet and LightGBM in ${perCountry.join(" and ")}, and ${sigDrivers.length} of ${drivers.length} ` +
+    `features pass the Clark-West test after Benjamini-Hochberg correction. The features help a little in Italy, where shocks are small and frequent, ` +
+    `and usually hurt in Germany, where three policy breaks dominate the loss. One signal recurs in both countries: the BEV running cost added to LightGBM for the HEV share.`;
+  segmented("cw-model", [["lightgbm", "LightGBM"], ["elasticnet", "ElasticNet"]], drv.cwModel, (v) => { drv.cwModel = v; renderCW(); });
   segmented("cw-dir", [["add", "Add to A"], ["remove", "Remove from B"]], drv.cwDir, (v) => { drv.cwDir = v; renderCW(); });
   segmented("imp-country", COUNTRIES.map((c) => [c, COUNTRY_NAMES[c]]), drv.impCountry, (v) => { drv.impCountry = v; renderImportance(); });
   segmented("imp-target", TARGETS.map((t) => [t, TARGET_NAMES[t]]), drv.impTarget, (v) => { drv.impTarget = v; renderImportance(); });
-  segmented("pre-country", COUNTRIES.map((c) => [c, COUNTRY_NAMES[c]]), drv.preCountry, (v) => { drv.preCountry = v; renderPretests(); });
 }
 
 // ---------------------------------------------------------------------------
@@ -588,7 +613,7 @@ function renderLLM() {
     { x: mistral.map((m) => m.b.mase), y: labels, mode: "markers", name: "Mistral · B",
       marker: { size: 11, symbol: "circle-open", color: css("--series-3"), line: { width: 2 } },
       customdata: mistral.map((m) => fmtP(m.b.dm_abs_p)), hovertemplate: "Mistral B: MASE %{x:.2f} · DM p %{customdata}<extra></extra>" },
-    { x: mlBest.map((m) => m.mase), y: labels, mode: "markers", name: "best ML model",
+    { x: mlBest.map((m) => m.mase), y: labels, mode: "markers", name: "best trained model",
       marker: { size: 10, symbol: "diamond", color: css("--text-primary"), line: { color: css("--surface-1"), width: 2 } },
       customdata: mlBest.map((m) => modelLabel(m.model, m.config)), hovertemplate: "%{customdata}: MASE %{x:.2f}<extra></extra>" },
   ], layout({
@@ -601,13 +626,23 @@ function renderLLM() {
 
 function setupLLM() {
   const { mistral } = FACTS;
-  const beat = mistral.filter((m) => m.a.mase < 1).length;
-  const sig = mistral.filter((m) => isSig(m.a.dm_abs_p)).length;
-  const worse = mistral.filter((m) => m.b.mase > m.a.mase).length;
+  const lastValue = (cc, ym) => C[cc].levels.find((r) => r.date === addMonths(ym, -1));
+  const dist = mistral.map(({ cc, t }) => {
+    const mi = C[cc].forecasts.filter((f) => f.target === t && f.model === "mistral" && f.config === "A");
+    const sn = new Map(C[cc].forecasts.filter((f) => f.target === t && f.model === "seasonal_naive").map((f) => [f.date, f.y_pred]));
+    const mean = (fn) => mi.reduce((s, f) => s + Math.abs(fn(f)), 0) / mi.length;
+    return { sn: mean((f) => f.y_pred - sn.get(f.date)), last: mean((f) => f.y_pred - lastValue(cc, f.date)[t]) };
+  });
+  const sigCountries = COUNTRIES.map((cc) => {
+    const ok = mistral.filter((m) => m.cc === cc && isSig(m.a.dm_abs_p)).map((m) => TARGET_NAMES[m.t]);
+    return `${ok.length ? ok.join(", ") : "no target"} in ${COUNTRY_NAMES[cc]}`;
+  });
+  const range = (k) => `${fmt(Math.min(...dist.map((d) => d[k])), 1)}–${fmt(Math.max(...dist.map((d) => d[k])), 1)}`;
   $("llm-intro").textContent =
-    `Mistral 7B is never trained on our data: each month it reads the past values in a prompt and writes the next one. With history only (A) it beats ` +
-    `the seasonal naive on ${beat} of 6 series (significantly on ${sig}), but stays far behind the trained models. A longer prompt with ` +
-    `the drivers (B) made it worse on ${worse} of 6 series: more numbers in the context do not mean more information for the model.`;
+    `Mistral 7B is never trained on our data: at each origin it reads the past values in a prompt and writes the next one. With history only (A) it is ` +
+    `significantly better than the Seasonal Naive on ${sigCountries.join(" and ")}, but stays far behind the trained models. Its forecasts are on average ` +
+    `${range("sn")} pp from last year's value and ${range("last")} pp from the last observed value: it essentially reproduces the seasonal pattern and does not ` +
+    `follow jumps. Adding the features to the prompt dilutes rather than informs it.`;
   $("prompt").textContent = D.prompt_example.text;
   const fb = COUNTRIES.flatMap((cc) => C[cc].mistral_fallback);
   const nFb = fb.reduce((s, r) => s + r.fallback, 0), nCalls = fb.reduce((s, r) => s + r.calls, 0);
@@ -620,7 +655,7 @@ function setupLLM() {
 function renderAll() {
   paintKeys();
   renderData(); renderOrigin(); renderForecasts(); renderHeatmap(); renderLbTable();
-  renderAB(); renderCW(); renderImportance(); renderPretests(); renderLLM();
+  renderAB(); renderCW(); renderImportance(); renderLLM();
 }
 
 function setupTheme() {
@@ -652,7 +687,7 @@ function boot() {
   setupTheme(); setupNav();
   renderOverview(); setupData(); setupMethod(); setupForecasts(); setupLeaderboard(); setupDrivers(); setupLLM();
   if (window.Plotly) renderAll();
-  else { renderPretests(); renderLbTable(); }
+  else renderLbTable();
 }
 
 boot();
