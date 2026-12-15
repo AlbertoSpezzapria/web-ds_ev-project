@@ -3,7 +3,7 @@
 Imported by the model scripts in this folder, e.g. baselines.py:
     from evaluation import origins, save_results, ...
 
-EVALUATION DESIGN (common/SCHEMA.md, "Model results")
+EVALUATION DESIGN
 - All the months are used (decided with the partner: no hold-out period).
 - Rolling origin with an expanding window: for each origin T (FIRST_ORIGIN ...
   LAST_MONTH - h) a model may use the data up to T only, and forecasts T + h

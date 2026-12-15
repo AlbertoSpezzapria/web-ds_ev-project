@@ -1,6 +1,6 @@
-"""Final monthly dataset for Germany: all raw features + derived features (IT/datasets.pdf).
+"""Final monthly dataset for Germany: all raw features + derived features.
 
-Column names and definitions follow common/SCHEMA.md (Italian pipeline names).
+Column names and definitions follow the Italian pipeline.
 
 Run order (from the repository root):
     .venv/bin/python DE/src/01_extraction_ev_phev.py

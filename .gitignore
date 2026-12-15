@@ -4,3 +4,10 @@ __pycache__/
 .DS_Store
 # Large official download (~58 MB); fetched automatically by DE/src/04_extraction_charging_points.py
 DE/raw_data/charging_points/Ladesaeulenregister_*.csv
+
+# Local working notes, not versioned (a technical report will replace them)
+common/SCHEMA.md
+common/METODI.md
+
+# Presentation slides, kept outside the repository
+presentation/

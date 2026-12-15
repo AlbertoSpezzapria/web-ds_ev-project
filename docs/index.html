@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Forecasting electric and hybrid vehicle shares in Italy and Germany</title>
+  <meta name="description" content="Interactive results of a web & data science project: one-month-ahead forecasts of the BEV, PHEV and HEV shares of new car registrations in Italy and Germany.">
+  <link rel="stylesheet" href="assets/style.css?v=4">
+  <script src="https://cdn.plot.ly/plotly-cartesian-2.35.2.min.js" charset="utf-8"></script>
+  <script src="data/site_data.js?v=4"></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#overview">EV share forecasting</a>
+  <nav class="nav" aria-label="Sections">
+    <a href="#overview">Overview</a>
+    <a href="#data">Data</a>
+    <a href="#method">Method</a>
+    <a href="#forecasts">Forecasts</a>
+    <a href="#leaderboard">Leaderboard</a>
+    <a href="#drivers">Features</a>
+    <a href="#llm">LLM</a>
+  </nav>
+  <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch light / dark theme">◐</button>
+</header>
+
+<main>
+<!-- 1. OVERVIEW ---------------------------------------------------------- -->
+<section id="overview" class="hero">
+  <p class="eyebrow">Web &amp; Data Science · Final project</p>
+  <h1>Forecasting electric and hybrid car shares in Italy and Germany</h1>
+  <p class="lead">
+    A visualization tool for our project on one-month-ahead forecasts of the <b>battery-electric (BEV)</b>,
+    <b>plug-in hybrid (PHEV)</b> and <b>hybrid (HEV)</b> shares of new car registrations.
+  </p>
+  <nav class="guide" aria-label="What you can explore">
+    <a href="#data"><b><span>01</span>Data</b>The six series, the incentive regimes and the exogenous features of both countries.</a>
+    <a href="#method"><b><span>02</span>Method</b>How each forecast is made: an animated rolling origin and the four models.</a>
+    <a href="#forecasts"><b><span>03</span>Forecasts</b>Actual vs forecast for any country, target, configuration and model.</a>
+    <a href="#leaderboard"><b><span>04</span>Leaderboard</b>Every model against the two benchmarks, as a heatmap and a sortable table.</a>
+    <a href="#drivers"><b><span>05</span>Features</b>History only vs history plus features, and each feature tested one at a time.</a>
+    <a href="#llm"><b><span>06</span>LLM</b>The anonymised prompt and how Mistral 7B compares with the trained models.</a>
+  </nav>
+</section>
+
+<!-- 2. DATA -------------------------------------------------------------- -->
+<section id="data">
+  <h2 class="section-title"><span>01</span> The data</h2>
+  <p class="intro">
+    Monthly national data from <span id="data-span"></span>. Targets: the BEV, PHEV and HEV shares (%) of new
+    registrations. Exogenous features: running costs per 100&nbsp;km (petrol, diesel, BEV), public charging points
+    per 100k inhabitants, and per car type the maximum grant and an "announced, not yet in force" dummy:
+    <b>10 features in Italy, 8 in Germany</b> (German HEVs were never subsidised).
+  </p>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Registration shares</h3>
+      <div class="controls">
+        <div class="seg" id="data-country" role="group" aria-label="Country"></div>
+        <label class="check"><input type="checkbox" id="data-incentives" checked> show incentive regimes</label>
+      </div>
+    </div>
+    <div class="chart" id="chart-shares" style="height:380px"></div>
+    <div class="chart" id="chart-regimes" style="height:44px"></div>
+    <p class="note">Bottom strip: incentive regimes, coloured by the maximum public BEV grant (stronger blue = higher; grey = none). Hover a regime for its name and amounts.</p>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Exogenous features, Italy vs Germany</h3>
+      <div class="controls">
+        <select id="driver-select" aria-label="Driver"></select>
+      </div>
+    </div>
+    <div class="chart" id="chart-driver" style="height:320px"></div>
+  </div>
+
+  <div class="sources">
+    <h3>Sources</h3>
+    <ul>
+      <li><b>Registrations by powertrain:</b> Ember monthly data (both countries).</li>
+      <li><b>Petrol and diesel prices:</b> EU Weekly Oil Bulletin, prices with taxes, monthly mean.</li>
+      <li><b>Household electricity:</b> Eurostat half-yearly, monthly shape from ISTAT CPI (IT) / HICP CP0451 (DE).</li>
+      <li><b>Public charging points:</b> IEA / EAFO, quarterly, interpolated (IT); Bundesnetzagentur stock and Ladesäulenregister (DE).</li>
+      <li><b>Purchase incentives:</b> hand-curated regimes with official sources: 19 in Italy (2019–2025), 8 in Germany (2016–2026).</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 3. METHOD ------------------------------------------------------------ -->
+<section id="method">
+  <h2 class="section-title"><span>02</span> Method</h2>
+  <p class="intro">
+    Every model is scored the same way: an <b>expanding window over rolling origins</b>. At each origin
+    month <i>T</i> the models are refitted on data up to <i>T</i> only and forecast <i>T</i>&nbsp;+&nbsp;1. Moving <i>T</i>
+    from June 2022 to September 2026 gives <b id="n-fc">52</b> genuine out-of-sample forecasts per target,
+    always scored on the share in levels (percentage points).
+  </p>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Rolling origin, step by step</h3>
+      <div class="controls slider-wrap">
+        <label for="origin-slider">Origin <b id="origin-label"></b></label>
+        <input type="range" id="origin-slider" min="0" max="51" value="0">
+        <button type="button" class="btn" id="origin-play">▶ Play</button>
+      </div>
+    </div>
+    <div class="chart" id="chart-origin" style="height:320px"></div>
+    <p class="note">Example: Germany, BEV share, LightGBM A. Every model is evaluated on the same 52 origins in the same way. Solid: data available at T. Ring: the month being forecast. Faded: the future, never seen.</p>
+  </div>
+
+  <div class="model-grid">
+    <article class="model-card m-naive">
+      <h4>Seasonal Naive</h4>
+      <p>The value of the same month one year earlier. The benchmark: MASE = 1.</p>
+    </article>
+    <article class="model-card m-elasticnet">
+      <h4>ElasticNet</h4>
+      <p>Penalised linear regression on the monthly change, penalty tuned at each origin by time-series cross-validation.</p>
+    </article>
+    <article class="model-card m-lightgbm">
+      <h4>LightGBM</h4>
+      <p>200 shallow boosted trees on the same inputs, fixed in advance: can capture non-linear effects.</p>
+    </article>
+    <article class="model-card m-mistral">
+      <h4>Mistral 7B (LLM)</h4>
+      <p>Run locally, no training: the anonymised history is written in a prompt and the model continues the series.</p>
+    </article>
+  </div>
+
+  <div class="card flat">
+    <h3>Two configurations</h3>
+    <p><b>A</b>: the target's own history (lags 1–3) and the calendar month: 5 inputs.
+       <b>B</b>: A plus lags 1–3 of every exogenous feature: 35 inputs in Italy, 29 in Germany.
+       Each feature is also added alone to A (<b>A + X</b>) and removed from B (<b>B − X</b>), and the pairs are compared with Clark-West tests.</p>
+  </div>
+</section>
+
+<!-- 4. FORECAST EXPLORER ------------------------------------------------- -->
+<section id="forecasts">
+  <h2 class="section-title"><span>03</span> Forecast explorer</h2>
+  <p class="intro">Pick a country, a target and the models to compare. Hover the chart to read every forecast for a month; dotted lines mark incentive changes.</p>
+
+  <div class="filter-row">
+    <div class="seg" id="fx-country" role="group" aria-label="Country"></div>
+    <div class="seg" id="fx-target" role="group" aria-label="Target"></div>
+    <div class="seg" id="fx-config" role="group" aria-label="Feature set"></div>
+    <div class="model-toggles" id="fx-models" role="group" aria-label="Models"></div>
+  </div>
+
+  <div class="card">
+    <h3 id="fx-title">Actual vs forecast</h3>
+    <div class="chart" id="chart-fx" style="height:400px"></div>
+  </div>
+  <div class="two-col wide-left">
+    <div class="card">
+      <h3>Rolling RMSE (6 months)</h3>
+      <p class="note">When do the models miss? Dotted lines: incentive changes. In Germany the errors peak after the 2023 policy breaks.</p>
+      <div class="chart" id="chart-rolling" style="height:260px"></div>
+    </div>
+    <div class="card">
+      <h3>Scores, this selection</h3>
+      <div class="table-wrap"><table class="data-table" id="table-fx"></table></div>
+      <p class="note">MASE &lt; 1: better than the Seasonal Naive. R²<sub>oos</sub> &gt; 0: better than a random walk with drift. Top 3: share of the squared error produced by the three worst months (about 29% expected for Gaussian errors). DM p: Diebold-Mariano on absolute errors vs the Seasonal Naive; <span class="sig">●</span> p &lt; 0.05.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 5. LEADERBOARD ------------------------------------------------------- -->
+<section id="leaderboard">
+  <h2 class="section-title"><span>04</span> Leaderboard</h2>
+  <p class="intro">
+    Two benchmarks, two views. <b>MASE</b> compares each model with the Seasonal Naive (below 1 = better);
+    <b>R²<sub>oos</sub></b> compares it with a random walk with drift, "last value plus average trend" (above 0 = better).
+    Blue cells beat the benchmark, red cells lose to it; <b>●</b> marks p &lt; 0.05.
+  </p>
+  <div class="card">
+    <div class="card-head">
+      <h3 id="lb-title">MASE heatmap</h3>
+      <div class="controls">
+        <div class="seg" id="lb-metric" role="group" aria-label="Metric"></div>
+        <div class="seg" id="lb-test" role="group" aria-label="Diebold-Mariano loss"></div>
+      </div>
+    </div>
+    <div class="scroll-x"><div class="chart" id="chart-heatmap" style="height:420px"></div></div>
+    <p class="note" id="lb-note"></p>
+  </div>
+  <div class="card">
+    <div class="card-head">
+      <h3>All metrics</h3>
+      <div class="controls">
+        <div class="seg" id="lb-country" role="group" aria-label="Country"></div>
+        <div class="seg" id="lb-target" role="group" aria-label="Target"></div>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="data-table sortable" id="table-lb"></table></div>
+    <p class="note">Click a column header to sort. Bias: mean error (pp, + = over-forecast). R²<sub>oos</sub>: vs random walk with drift. DA: direction of the change guessed right (%).</p>
+  </div>
+</section>
+
+<!-- 6. DRIVERS ----------------------------------------------------------- -->
+<section id="drivers">
+  <h2 class="section-title"><span>05</span> Do the exogenous features help?</h2>
+  <p class="intro" id="drivers-intro"></p>
+
+  <div class="card">
+    <h3>History only (A) vs history + features (B)</h3>
+    <p class="note">Each row: one model on one series. The segment goes from A to B: red means the features made the forecast worse.</p>
+    <div class="scroll-x"><div class="chart" id="chart-ab" style="height:520px"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Each feature, tested one at a time</h3>
+      <div class="controls">
+        <div class="seg" id="cw-model" role="group" aria-label="Model"></div>
+        <div class="seg" id="cw-dir" role="group" aria-label="Test"></div>
+      </div>
+    </div>
+    <p class="note">Clark-West p-values, Benjamini-Hochberg adjusted. "Add": does A + X beat A? "Remove": does B beat B − X? Only cells below 0.05 would count as evidence; hover a cell for the raw p-value.</p>
+    <p class="note" id="cw-summary"></p>
+    <div class="scroll-x"><div class="chart" id="chart-cw" style="height:380px"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>What the models lean on (config B)</h3>
+      <div class="controls">
+        <div class="seg" id="imp-country" role="group" aria-label="Country"></div>
+        <div class="seg" id="imp-target" role="group" aria-label="Target"></div>
+      </div>
+    </div>
+    <div class="two-col">
+      <div><h4 class="sub">LightGBM: share of total gain</h4><div class="chart" id="chart-imp" style="height:380px"></div></div>
+      <div><h4 class="sub">ElasticNet: mean |standardised coefficient|</h4><div class="chart" id="chart-coef" style="height:380px"></div></div>
+    </div>
+    <p class="note">Averaged over the 52 origins. Δ = monthly change, Δ² = change of the change; (t−k) = value k months before the forecast month.</p>
+  </div>
+
+</section>
+
+<!-- 7. LLM --------------------------------------------------------------- -->
+<section id="llm">
+  <h2 class="section-title"><span>06</span> Can a language model forecast?</h2>
+  <p class="intro" id="llm-intro"></p>
+  <div class="two-col">
+    <div class="card">
+      <h3>The prompt (anonymised)</h3>
+      <p class="note">No country, no year, no real names: values are rescaled so the model cannot recall published statistics. Germany, BEV, first origin, config A (rows shortened).</p>
+      <pre class="prompt" id="prompt"></pre>
+    </div>
+    <div class="card">
+      <h3>Mistral vs the best trained model</h3>
+      <div class="chart" id="chart-llm" style="height:380px"></div>
+      <p class="note" id="llm-fallback"></p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <p>Web &amp; Data Science project · Italy and Germany · data to <span id="footer-last"></span> · methods and discussion in the technical report.</p>
+</footer>
+
+<script src="assets/app.js?v=4"></script>
+</body>
+</html>
