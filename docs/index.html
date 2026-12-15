@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forecasting electric and hybrid vehicle shares in Italy and Germany</title>
   <meta name="description" content="Interactive results of a web & data science project: one-month-ahead forecasts of the BEV, PHEV and HEV shares of new car registrations in Italy and Germany.">
-  <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/style.css?v=4">
   <script src="https://cdn.plot.ly/plotly-cartesian-2.35.2.min.js" charset="utf-8"></script>
-  <script src="data/site_data.js"></script>
+  <script src="data/site_data.js?v=4"></script>
 </head>
 <body>
 <header class="topbar">
@@ -18,7 +18,7 @@
     <a href="#method">Method</a>
     <a href="#forecasts">Forecasts</a>
     <a href="#leaderboard">Leaderboard</a>
-    <a href="#drivers">Drivers</a>
+    <a href="#drivers">Features</a>
     <a href="#llm">LLM</a>
   </nav>
   <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch light / dark theme">◐</button>
@@ -28,19 +28,19 @@
 <!-- 1. OVERVIEW ---------------------------------------------------------- -->
 <section id="overview" class="hero">
   <p class="eyebrow">Web &amp; Data Science · Final project</p>
-  <h1>Can we forecast the electric shift one month ahead?</h1>
+  <h1>Forecasting electric and hybrid car shares in Italy and Germany</h1>
   <p class="lead">
-    We forecast the monthly share of <b>battery-electric (BEV)</b>, <b>plug-in hybrid (PHEV)</b> and
-    <b>hybrid (HEV)</b> cars in new registrations in <b>Italy</b> and <b>Germany</b>, and ask whether
-    running costs, charging density and purchase incentives improve the forecast beyond the series' own history.
-    A Seasonal Naive baseline, ElasticNet, LightGBM and a local LLM (Mistral 7B) are scored on the same rolling origins.
-    This site is the interactive companion of the technical report.
+    A visualization tool for our project on one-month-ahead forecasts of the <b>battery-electric (BEV)</b>,
+    <b>plug-in hybrid (PHEV)</b> and <b>hybrid (HEV)</b> shares of new car registrations.
   </p>
-  <div class="kpis" id="kpis"></div>
-  <div class="takeaways">
-    <h2>Key findings</h2>
-    <ol id="takeaways"></ol>
-  </div>
+  <nav class="guide" aria-label="What you can explore">
+    <a href="#data"><b><span>01</span>Data</b>The six series, the incentive regimes and the exogenous features of both countries.</a>
+    <a href="#method"><b><span>02</span>Method</b>How each forecast is made: an animated rolling origin and the four models.</a>
+    <a href="#forecasts"><b><span>03</span>Forecasts</b>Actual vs forecast for any country, target, configuration and model.</a>
+    <a href="#leaderboard"><b><span>04</span>Leaderboard</b>Every model against the two benchmarks, as a heatmap and a sortable table.</a>
+    <a href="#drivers"><b><span>05</span>Features</b>History only vs history plus features, and each feature tested one at a time.</a>
+    <a href="#llm"><b><span>06</span>LLM</b>The anonymised prompt and how Mistral 7B compares with the trained models.</a>
+  </nav>
 </section>
 
 <!-- 2. DATA -------------------------------------------------------------- -->
@@ -108,7 +108,7 @@
       </div>
     </div>
     <div class="chart" id="chart-origin" style="height:320px"></div>
-    <p class="note">Germany, BEV share. Solid: data the models may train on. Ring: the month being forecast. Faded: the future, never seen.</p>
+    <p class="note">Example: Germany, BEV share, LightGBM A. Every model is evaluated on the same 52 origins in the same way. Solid: data available at T. Ring: the month being forecast. Faded: the future, never seen.</p>
   </div>
 
   <div class="model-grid">
@@ -265,6 +265,6 @@
   <p>Web &amp; Data Science project · Italy and Germany · data to <span id="footer-last"></span> · methods and discussion in the technical report.</p>
 </footer>
 
-<script src="assets/app.js"></script>
+<script src="assets/app.js?v=4"></script>
 </body>
 </html>

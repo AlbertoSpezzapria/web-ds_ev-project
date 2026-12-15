@@ -90,18 +90,12 @@ section { padding: 4.5rem 0 1rem; }
 .eyebrow { text-transform: uppercase; letter-spacing: .08em; font-size: .78rem; color: var(--text-tertiary); font-weight: 600; }
 .hero h1 { font-size: clamp(2rem, 4.5vw, 3.2rem); letter-spacing: -.02em; }
 .lead { font-size: 1.12rem; color: var(--text-secondary); }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; margin: 2rem 0; }
-.kpi {
-  background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 1.1rem 1.2rem; box-shadow: var(--shadow);
-}
-.kpi .value { font-size: 2.2rem; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.kpi .label { color: var(--text-secondary); font-size: .9rem; }
-.takeaways { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.4rem 1.6rem; box-shadow: var(--shadow); }
-.takeaways h2 { font-size: 1.1rem; }
-.takeaways ol { margin: 0; padding-left: 1.2rem; }
-.takeaways li { margin-bottom: .55rem; color: var(--text-secondary); }
-.takeaways li b { color: var(--text-primary); }
+.guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; margin: 2rem 0 0; }
+.guide a { display: block; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius);
+           padding: 1rem 1.2rem; box-shadow: var(--shadow); color: var(--text-secondary); font-size: .92rem; text-decoration: none; }
+.guide a:hover { border-color: var(--text-tertiary); }
+.guide span { color: var(--text-tertiary); font-size: .8rem; font-weight: 600; margin-right: .5rem; }
+.guide b { color: var(--text-primary); display: block; margin-bottom: .3rem; font-size: 1rem; }
 
 /* sections ----------------------------------------------------------------- */
 .section-title { font-size: clamp(1.5rem, 3vw, 2.1rem); letter-spacing: -.01em; display: flex; gap: .8rem; align-items: baseline; }

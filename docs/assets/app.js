@@ -191,48 +191,13 @@ const FACTS = (() => {
   const drivers = [...new Set(selection.map((s) => s.feature))];
   const sigDrivers = [...new Set(selection.filter((s) => s.evidence && s.evidence !== "none").map((s) => s.feature))];
   const mistral = series.map(({ cc, t }) => ({ cc, t, a: metric(cc, t, "mistral", "A"), b: metric(cc, t, "mistral", "B") }));
-  const trained = MAIN_METRICS.filter((m) => ML_MODELS.includes(m.model));
-  const r2 = trained.map((m) => m.r2_oos);
-  const univariateBest = mlBest.filter((m) => m.config === "A").length;
-  const top3DE = trained.filter((m) => m.country === "DE").map((m) => top3Share("DE", m.target, m.model, m.config));
-  const top3IT = trained.filter((m) => m.country === "IT").map((m) => top3Share("IT", m.target, m.model, m.config));
-  const featCount = Object.fromEntries(COUNTRIES.map((cc) => [cc, new Set(C[cc].selection.map((x) => x.feature)).size]));
-  return { series, best, mlBest, abPairs, selection, drivers, sigDrivers, mistral, trained, r2, univariateBest, top3DE, top3IT, featCount };
+  return { series, best, mlBest, abPairs, selection, drivers, sigDrivers, mistral };
 })();
 
 // ---------------------------------------------------------------------------
 // 1. overview
 // ---------------------------------------------------------------------------
 function renderOverview() {
-  const { mlBest, sigDrivers, featCount, r2, univariateBest, top3DE, top3IT, mistral } = FACTS;
-  const range = [Math.min(...mlBest.map((m) => m.mase)), Math.max(...mlBest.map((m) => m.mase))];
-  const mlSig = mlBest.filter((m) => isSig(m.dm_abs_p)).length;
-  const r2Max = Math.max(...r2), r2Neg = r2.filter((v) => v < 0).length;
-  const shock = [Math.min(...top3DE), Math.max(...top3DE)], shockIT = [Math.min(...top3IT), Math.max(...top3IT)];
-  const featLabel = COUNTRIES.map((cc) => `${featCount[cc]} in ${COUNTRY_NAMES[cc]}`).join(", ");
-  const kpis = [
-    [String(D.meta.n_forecasts), `out-of-sample forecasts per series (${monthLabel(D.meta.first_forecast)} – ${monthLabel(D.meta.last_month)})`],
-    [`${fmt(range[0])}–${fmt(range[1])}`, "MASE of the best trained model per series (below 1 = better than the Seasonal Naive)"],
-    [`≤ ${fmt(r2Max)}`, "R²oos against a random walk with drift: little gain over \"last value plus trend\""],
-    [`${sigDrivers.length}`, `exogenous features with significant evidence after BH correction (${featLabel})`],
-    [`${Math.round(shock[0])}–${Math.round(shock[1])}%`, "of the German squared error comes from just three months"],
-  ];
-  $("kpis").replaceChildren(...kpis.map(([v, l]) => el("div", { class: "kpi" }, el("div", { class: "value" }, v), el("div", { class: "label" }, l))));
-
-  const mA = mistral.map((m) => m.a.mase);
-  const items = [
-    ["Trained models beat the Seasonal Naive. ",
-     `The best ElasticNet or LightGBM model reaches a MASE of ${fmt(range[0])}–${fmt(range[1])}, significantly better than the benchmark in ${mlSig} of 6 series (Diebold-Mariano on absolute errors).`],
-    ["But they barely beat a random walk with drift. ",
-     `R²oos is at most ${fmt(r2Max)} and negative in ${r2Neg} of ${r2.length} trained configurations: most of the gain comes from starting at the last observed value.`],
-    ["History is enough one month ahead. ",
-     `The best model is univariate (A) in ${univariateBest} of 6 series, and no running-cost, charging or incentive feature passes the Clark-West test after Benjamini-Hochberg correction.`],
-    ["A few policy shocks dominate the German errors. ",
-     `The three worst months carry ${Math.round(shock[0])}–${Math.round(shock[1])}% of the squared error of the German trained models, against ${Math.round(shockIT[0])}–${Math.round(shockIT[1])}% in Italy (about 29% expected for Gaussian errors).`],
-    ["A prompted 7B LLM repeats last year's value. ",
-     `Mistral scores a MASE of ${fmt(Math.min(...mA))}–${fmt(Math.max(...mA))}, close to the Seasonal Naive it implicitly copies; adding the features to the prompt mostly makes it worse.`],
-  ];
-  $("takeaways").replaceChildren(...items.map(([b, t]) => el("li", {}, el("b", {}, b), t)));
   $("footer-last").textContent = monthLabel(D.meta.last_month);
 }
 
@@ -464,7 +429,8 @@ function renderHeatmap() {
   $("lb-note").textContent = isMase
     ? "● Diebold-Mariano p < 0.05 (HLN-corrected, one-sided). On squared errors several German models lose significance: the squared loss is dominated by a few shock months."
     : "Colours clipped at −1. ● positive and Clark-West p < 0.05 against the drift benchmark. Almost all trained models are at or below zero: they gain on the Seasonal Naive mostly by starting from the last observed value.";
-  $("lb-test").style.display = isMase ? "" : "none";
+  // keep the DM switch in the layout (visibility, not display) so the MASE/R2 switch does not jump
+  $("lb-test").style.visibility = isMase ? "visible" : "hidden";
   draw("chart-heatmap", [{
     type: "heatmap", x: colLabels, y: rowLabels, z, zmin: -1, zmax: 1, xgap: 2, ygap: 2,
     colorscale: [[0, css("--div-bad")], [0.5, css("--div-mid")], [1, css("--div-good")]],
