@@ -297,8 +297,8 @@ if (
 
 parquet_path = OUTPUT_DIR / "italy_charging_points.parquet"
 csv_path = OUTPUT_DIR / "italy_charging_points.csv"
-#df_monthly.to_parquet(parquet_path, index=False)
-#df_monthly.to_csv(csv_path, index=False)
+df_monthly.to_parquet(parquet_path, index=False)
+df_monthly.to_csv(csv_path, index=False)
 
 print("Primi 15 mesi:")
 print(df_monthly.head(15).to_string(index=False))

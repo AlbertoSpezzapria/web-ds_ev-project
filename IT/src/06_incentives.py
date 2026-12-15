@@ -18,7 +18,7 @@ else:
     COUNTRY_DIR = Path.cwd() / "IT"
 
 INPUT_FILE = COUNTRY_DIR / "raw_data" / "incentive_events_IT.csv"
-OUTPUT_DIR = COUNTRY_DIR / "interim" / "incentives"
+OUTPUT_DIR = COUNTRY_DIR / "interim"
 
 DATE_COLS = ["announced_date", "active_from", "active_to", "application_open_date"]
 AMOUNT_COLS = {
@@ -112,11 +112,11 @@ if __name__ == "__main__":
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     # Salvataggio in CSV e Parquet
-    df_amounts.to_csv(OUTPUT_DIR / "incentive_amounts.csv", index=False)
-    df_amounts.to_parquet(OUTPUT_DIR / "incentive_amounts.parquet", index=False)
+    df_amounts.to_csv(OUTPUT_DIR / "italy_incentive_amounts.csv", index=False)
+    df_amounts.to_parquet(OUTPUT_DIR / "italy_incentive_amounts.parquet", index=False)
 
-    df_announced.to_csv(OUTPUT_DIR / "incentive_announced.csv", index=False)
-    df_announced.to_parquet(OUTPUT_DIR / "incentive_announced.parquet", index=False)
+    df_announced.to_csv(OUTPUT_DIR / "italy_incentive_announced.csv", index=False)
+    df_announced.to_parquet(OUTPUT_DIR / "italy_incentive_announced.parquet", index=False)
 
     print(f"Input letto da: {INPUT_FILE}")
     print(f"File salvati in: {OUTPUT_DIR}\n")

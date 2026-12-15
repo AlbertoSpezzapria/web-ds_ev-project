@@ -6,31 +6,11 @@ import pandas as pd
 # CONFIGURAZIONE PERCORSI
 # ------------------------------------------------------------------------------
 SCRIPT_DIR = Path(__file__).resolve().parent
+IT_DIR = SCRIPT_DIR.parent  # IT/
 
-IT_DIR = next(
-    (
-        p
-        for p in [SCRIPT_DIR, *SCRIPT_DIR.parents]
-        if (p / "interim" / "stationary_features" / "features_stationary.csv").exists()
-    ),
-    None,
-)
-
-if IT_DIR is not None:
-    INPUT_CSV = IT_DIR / "interim" / "stationary_features" / "features_stationary.csv"
-    OUTPUT_CSV = IT_DIR / "interim" / "final_dataset" / "italy_model_dataset.csv"
-    OUTPUT_PARQUET = IT_DIR / "interim" / "final_dataset" / "italy_model_dataset.parquet"
-else:
-    INPUT_CSV = (
-        Path.cwd()
-        / "IT"
-        / "interim"
-        / "stationary_features"
-        / "features_stationary.csv"
-    )
-    OUTPUT_CSV = (
-        Path.cwd() / "IT" / "interim" / "final_dataset" / "italy_model_dataset.csv"
-    )
+INPUT_CSV = IT_DIR / "interim" / "italy_features_stationary.csv"
+OUTPUT_CSV = IT_DIR / "processed" / "italy_model_dataset.csv"
+OUTPUT_PARQUET = IT_DIR / "processed" / "italy_model_dataset.parquet"
 
 TARGETS = [
     "bev_share_diff1",

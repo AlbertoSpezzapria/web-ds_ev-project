@@ -113,10 +113,10 @@ def build_incentive_tech_features(
 # AGGREGAZIONE DATASET FINALE IN INTERIM
 # ------------------------------------------------------------------------------
 def build_aggregated_dataset() -> pd.DataFrame:
-    df_ev = load_interim("ev_registration_shares/italy_ev_monthly")
-    df_fuel = load_interim("fuel_prices/italy_fuel_prices")
-    df_elec = load_interim("electricity_prices/italy_electricity_prices")
-    df_cp = load_interim("charging_points/italy_charging_points")
+    df_ev = load_interim("italy_ev_monthly")
+    df_fuel = load_interim("italy_fuel_prices")
+    df_elec = load_interim("italy_electricity_prices")
+    df_cp = load_interim("italy_charging_points")
     df_inc = build_incentive_tech_features(RAW_INCENTIVES, START_DATE, END_DATE)
 
     df = (
